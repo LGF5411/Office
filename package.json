@@ -1,0 +1,49 @@
+{
+  "name": "agent-office",
+  "productName": "Agent Office",
+  "version": "0.1.0",
+  "description": "Офис агентов — интерфейс, демо-режим",
+  "main": "main.js",
+  "author": "Andrii",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.lgf.agentoffice",
+    "productName": "Agent Office",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "AgentOffice-Setup-${version}.exe"
+    }
+  }
+}
