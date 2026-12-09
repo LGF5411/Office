@@ -1,27 +1,41 @@
 {
   "name": "agent-office",
   "productName": "Agent Office",
-  "version": "0.1.0",
-  "description": "Офис агентов — интерфейс, демо-режим",
+  "version": "0.2.0",
+  "description": "Офис агентов Claude: дизайн-агенты с библиотекой знаний",
   "main": "main.js",
   "author": "Andrii",
   "license": "UNLICENSED",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LGF5411/Office.git"
+  },
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis --publish never"
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "electron-updater": "^6.8.11",
+    "fflate": "^0.8.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "electron": "^45.6.2",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.lgf.agentoffice",
     "productName": "Agent Office",
+    "asar": false,
     "files": [
       "main.js",
       "preload.js",
+      "engine/**/*",
       "src/**/*",
+      "build/icon.png",
       "package.json"
     ],
     "directories": {
@@ -43,7 +57,16 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
+      "deleteAppDataOnUninstall": false,
       "artifactName": "AgentOffice-Setup-${version}.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "LGF5411",
+        "repo": "Office",
+        "releaseType": "release"
+      }
+    ]
   }
 }

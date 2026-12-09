@@ -3,11 +3,13 @@ name: Установщик для Windows
 on:
   push:
     branches: [main, master]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
 
 jobs:
   windows:
@@ -23,20 +25,25 @@ jobs:
       - name: Зависимости
         run: npm ci
 
-      - name: Сборка установщика
-        run: npx electron-builder --win nsis --x64 --publish never
+      - name: Новая версия?
+        id: ver
+        shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" > /dev/null 2>&1; then echo "publish=never" >> "$GITHUB_OUTPUT"; else echo "publish=always" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Сборка (новая версия — сразу выпуск для автообновления)
+        run: npx electron-builder --win nsis --x64 --publish ${{ steps.ver.outputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Установщик — в артефакты запуска
         uses: actions/upload-artifact@v4
         with:
-          name: AgentOffice-Setup
+          name: AgentOffice-Setup-${{ steps.ver.outputs.version }}
           path: dist/*.exe
           if-no-files-found: error
-
-      - name: Релиз (только для тега v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*.exe
