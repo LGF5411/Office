@@ -10,14 +10,17 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -25,25 +28,45 @@ jobs:
       - name: Зависимости
         run: npm ci
 
-      - name: Новая версия?
+      - name: Версия
         id: ver
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          V=$(node -p "require('./package.json').version")
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          if gh release view "v$V" > /dev/null 2>&1; then echo "publish=never" >> "$GITHUB_OUTPUT"; else echo "publish=always" >> "$GITHUB_OUTPUT"; fi
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Сборка (новая версия — сразу выпуск для автообновления)
-        run: npx electron-builder --win nsis --x64 --publish ${{ steps.ver.outputs.publish }}
+      - name: Сборка установщика
+        run: npx electron-builder --win nsis --x64 --publish never
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Установщик — в артефакты запуска
         uses: actions/upload-artifact@v4
         with:
           name: AgentOffice-Setup-${{ steps.ver.outputs.version }}
-          path: dist/*.exe
+          path: dist/AgentOffice-Setup-${{ steps.ver.outputs.version }}.exe
           if-no-files-found: error
+
+      # Релиз выпускаем сами через gh: у electron-builder две публикации гоняются за один релиз,
+      # а коммиту, который меняет workflow, робот GitHub не может поставить тег — тогда остаётся черновик.
+      - name: Релиз для автообновления
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          FILES=("dist/AgentOffice-Setup-$V.exe" "dist/AgentOffice-Setup-$V.exe.blockmap" "dist/latest.yml")
+          for f in "${FILES[@]}"; do [ -f "$f" ] || { echo "::error::Нет файла $f"; exit 1; }; done
+          STATE=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$V\") | if .draft then \"draft\" else \"published\" end" | head -n 1)
+          if [ "$STATE" = "published" ]; then
+            echo "::notice::Релиз v$V уже есть. Для нового выпуска подними version в package.json"
+            exit 0
+          fi
+          if [ "$STATE" = "draft" ]; then
+            gh release upload "v$V" "${FILES[@]}" --clobber
+          else
+            gh release create "v$V" "${FILES[@]}" --draft --target "$GITHUB_SHA" --title "Agent Office $V" --notes "Установщик — AgentOffice-Setup-$V.exe. Установленные программы обновятся сами."
+          fi
+          if ! git rev-parse -q --verify HEAD~1 > /dev/null || git diff --name-only HEAD~1 HEAD | grep -q '^\.github/workflows/'; then
+            echo "::warning::Коммит меняет workflow — GitHub не даёт роботу поставить тег. Черновик v$V готов: опубликуй его в Releases (Edit → Publish release) или сделай любой следующий коммит."
+            exit 0
+          fi
+          gh release edit "v$V" --draft=false --target "$GITHUB_SHA" || echo "::warning::Не удалось опубликовать — черновик v$V готов в Releases (Edit → Publish release)."
