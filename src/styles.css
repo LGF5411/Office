@@ -358,3 +358,24 @@ button:disabled{cursor:default}
 .fr{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:34px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
 .fr b{color:var(--text);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
 .rv > .acts{margin-top:18px}
+
+/* 0.4.1: строки моделей — список всегда в своей колонке, подсказка переносится */
+.field.mrow{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:12px;padding:8px 0}
+.mrow label{min-width:0}
+.mrow label > span{min-width:0}
+.mrow label small{margin-top:2px;line-height:1.35;white-space:normal}
+.mrow select{width:100%;min-width:0}
+
+/* 0.4.1: выключить, вернуть из архива, удалить */
+.lc .lcact .icn{width:30px;height:30px}
+.lc.off > :not(.top-row):not(.flags):not(.confirm){opacity:.5}
+.lc.off .tlink{color:var(--muted)}
+.lc .flags{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.4;color:var(--muted)}
+.lc .flags span{display:flex;align-items:center;gap:6px}
+.lc .flags .i{flex:none}
+.lc .flags .fo{color:var(--peach-text);font-weight:600}
+.lc .confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--rose-soft);color:var(--rose-text);font-size:12.5px;font-weight:600}
+.lc .confirm span{flex:1 1 150px}
+.btn.danger{background:var(--rose-text);border-color:var(--rose-text);color:#fff}
+.lc .f{align-items:center}
+.lc .f .lcact{margin-left:auto;margin-right:-6px}

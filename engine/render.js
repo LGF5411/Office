@@ -122,12 +122,73 @@ function renderHtml(file, outDir, opts = {}) {
         }
       }
       if (anims) await seek(win.webContents, opts.poster || 3.2);
+      const facts = await win.webContents.executeJavaScript(JS_LAYOUT).catch(() => null);
       const img = await grab(win, w, h);
       if (!img || img.isEmpty()) throw new Error('Не получилось снять макет ' + path.basename(file));
-      return { ...saveViews(img, base), frames, html: file, anims };
+      return { ...saveViews(img, base), frames, html: file, anims, facts };
     } finally { if (!win.isDestroyed()) win.destroy(); }
   });
 }
+
+
+// Замеры исполнения: длина строки, межстрочный, заголовки, шаг отступов, текст у краёв. mode: layout | desktop | phone
+const MEASURE_FN = String.raw`function (mode) {
+  const W = innerWidth, H = innerHeight;
+  const vis = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.05; };
+  const sizes = new Set(); let minFont = 99, edge = 1e9, outside = 0, nearEdge = 0, k = 0, n;
+  const textEls = new Set(), rg = document.createRange();
+  const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while ((n = tw.nextNode()) && k < 3000) {
+    const t = n.textContent.trim(), el = n.parentElement;
+    if (!t || !el || !vis(el)) continue;
+    k++; textEls.add(el);
+    const fs = parseFloat(getComputedStyle(el).fontSize); sizes.add(Math.round(fs)); if (fs < minFont) minFont = fs;
+    rg.selectNodeContents(n); const r = rg.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (mode === 'layout') {
+      if (r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1) outside++;
+      else edge = Math.min(edge, r.left, r.top, W - r.right, H - r.bottom);
+    } else if (mode === 'phone' && r.top < H * 3 && (r.left < 12 || r.right > W - 12)) nearEdge++;
+  }
+  const leaf = (b) => !b.querySelector('p, div, li, ul, ol, h1, h2, h3, h4, h5, h6, section, article, table, figure');
+  const blockOf = (el) => { let e = el; while (e && e !== document.body) { if (!/^inline/.test(getComputedStyle(e).display)) return e; e = e.parentElement; } return el; };
+  const blocks = new Set(); textEls.forEach((el) => { const b = blockOf(el); if (leaf(b)) blocks.add(b); });
+  let longLines = 0, lineMax = 0, tight = 0;
+  blocks.forEach((b) => {
+    const cs = getComputedStyle(b), fs = parseFloat(cs.fontSize); let lh = parseFloat(cs.lineHeight); if (isNaN(lh)) lh = fs * 1.2;
+    const h = b.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const lines = Math.round(h / lh), len = (b.innerText || '').trim().replace(/\s+/g, ' ').length;
+    if (lines < 2 || !len) return;
+    const per = Math.round(len / lines); if (per > lineMax) lineMax = per; if (per > 80) longLines++;
+    if (fs < 28 && lh / fs < 1.3) tight++;
+  });
+  const items = Array.from(blocks).concat(Array.from(document.querySelectorAll('img, svg, video, canvas, button, input, a'))).filter(vis).slice(0, 1500);
+  let headGap = 0;
+  Array.from(document.querySelectorAll('h1, h2, h3, h4')).filter(vis).slice(0, 60).forEach((hd) => {
+    const r = hd.getBoundingClientRect(); let above = 1e9, below = 1e9;
+    for (const el of items) {
+      if (el === hd || el.contains(hd) || hd.contains(el)) continue;
+      const q = el.getBoundingClientRect();
+      if (q.right <= r.left || q.left >= r.right) continue;
+      if (q.bottom <= r.top + 1) above = Math.min(above, r.top - q.bottom);
+      else if (q.top >= r.bottom - 1) below = Math.min(below, q.top - r.bottom);
+    }
+    if (above < 1e9 && below < 1e9 && above > 0 && below >= above) headGap++;
+  });
+  const vals = new Set(); let off = 0, total = 0;
+  Array.from(document.querySelectorAll('body *')).slice(0, 2500).forEach((el) => {
+    if (!vis(el)) return; const cs = getComputedStyle(el);
+    ['marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight', 'rowGap', 'columnGap'].forEach((p) => {
+      const v = parseFloat(cs[p]); if (!(v > 2) || v > 200) return;
+      const x = Math.round(v); total++; vals.add(x); if (x % 4) off++;
+    });
+  });
+  const short = Math.min(W, H);
+  return { minFont: minFont === 99 ? 0 : Math.round(minFont * 10) / 10, fontSizes: sizes.size, longLines, lineMax, tight, headGap,
+    spacingDistinct: vals.size, spacingOff: off, spacingTotal: total, nearEdge,
+    edge: edge === 1e9 ? null : Math.max(0, Math.round(edge)), edgePct: edge === 1e9 ? null : Math.round(Math.max(0, edge) / short * 1000) / 10, outside };
+}`;
+const JS_LAYOUT = `(${MEASURE_FN})('layout')`;
 
 const JS_INFO = `(() => {
   const tally = new Map();
@@ -213,7 +274,7 @@ const JS_AUDIT = (mobile) => `(() => {
   Array.from(document.querySelectorAll('body *')).slice(0, 3000).forEach((el) => fonts.add(getComputedStyle(el).fontFamily.split(',')[0].replace(/["']/g, '').trim()));
   let reduced = false;
   try { for (const sh of Array.from(document.styleSheets)) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } for (const r of Array.from(rules || [])) { if (r.media && /prefers-reduced-motion/.test(r.media.mediaText) && /(animation|transition)[^;]*(none|0s|0\\.0)/.test(r.cssText)) reduced = true; } } } catch (e) {}
-  const targets = ${mobile} ? Array.from(document.querySelectorAll('a, button, [role=button], input, select')).filter((el) => { if (!vis(el)) return false; const r = el.getBoundingClientRect(); return r.height < 40 || r.width < 40; }).length : 0;
+  const targets = ${mobile} ? Array.from(document.querySelectorAll('a, button, [role=button], input, select')).filter((el) => { if (!vis(el)) return false; const r = el.getBoundingClientRect(); if (getComputedStyle(el).display === 'inline' && el.closest('p, li')) return false; return r.height < 44 || r.width < 44; }).length : 0;
   const inputs = ${mobile} ? Array.from(document.querySelectorAll('input, select, textarea')).filter((el) => vis(el) && parseFloat(getComputedStyle(el).fontSize) < 16).length : 0;
   const ctas = Array.from(document.querySelectorAll('a, button')).filter(vis).map((el) => (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ')).filter((x) => x && x.length < 40).slice(0, 14);
   const nav = document.querySelector('nav'); const res = performance.getEntriesByType('resource'); const ne = performance.getEntriesByType('navigation')[0];
@@ -223,7 +284,8 @@ const JS_AUDIT = (mobile) => `(() => {
     reducedMotionOff: reduced, anims: document.getAnimations ? document.getAnimations().length : 0,
     overflowX: document.documentElement.scrollWidth > innerWidth + 2, smallTargets: targets, smallInputs: inputs, ctas,
     navLinks: nav ? nav.querySelectorAll('a').length : 0, height: document.documentElement.scrollHeight,
-    loadMs: ne ? Math.round(ne.duration) : 0, requests: res.length, kb: Math.round(res.reduce((a, r) => a + (r.transferSize || 0), 0) / 1024) };
+    loadMs: ne ? Math.round(ne.duration) : 0, requests: res.length, kb: Math.round(res.reduce((a, r) => a + (r.transferSize || 0), 0) / 1024),
+    m: (${MEASURE_FN})(${mobile} ? 'phone' : 'desktop') };
 })()`;
 const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 

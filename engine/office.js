@@ -9,6 +9,20 @@ const { slug, ensureDir, hhmm, stamp, uid, inside, copyInto } = require('./util'
 const P = require('./prompts');
 const casepage = require('./casepage');
 
+// Замеры макета одной строкой — для критика
+function measureLine(f) {
+  if (!f) return 'нет замеров';
+  return [
+    `самый мелкий текст ${f.minFont} px`, `размеров шрифта ${f.fontSizes}`,
+    f.edge != null ? `текст до края ${f.edge} px (${String(f.edgePct).replace('.', ',')}% короткой стороны)` : '',
+    f.outside ? `текст за краем макета: ${f.outside}` : '',
+    f.longLines ? `строк длиннее 80 знаков: ${f.longLines}` : '',
+    f.tight ? `тесный межстрочный: ${f.tight}` : '',
+    f.headGap ? `заголовок ближе к чужому блоку: ${f.headGap}` : '',
+    `отступов разных ${f.spacingDistinct}, вне шага 4 px ${f.spacingOff} из ${f.spacingTotal}`
+  ].filter(Boolean).join('; ');
+}
+
 const IMG = /\.(png|jpe?g|webp|gif)$/i;
 const FRAMES = [0.3, 0.8, 1.4, 2.2]; // раскадровка «Творца», секунды
 const HARD = ['abort', 'auth', 'limit'];
@@ -171,7 +185,7 @@ class Office extends EventEmitter {
         review: t.reviews && t.reviews.length ? t.reviews[t.reviews.length - 1] : null
       })),
       decisions: S.decisions.map((d) => ({ ...d, thumbs: (d.thumbs || []).map(pubThumb) })),
-      library: this.library.list().map((c) => ({ id: c.id, file: c.file, shelf: c.shelf, title: c.title, tags: c.tags, source: c.source, created: c.created, palette: c.palette, fonts: c.fonts, used: c.used, excerpt: c.excerpt, thumb: fileUrl(c.thumb) })),
+      library: this.library.list().map((c) => ({ id: c.id, file: c.file, shelf: c.shelf, title: c.title, tags: c.tags, source: c.source, created: c.created, palette: c.palette, fonts: c.fonts, used: c.used, excerpt: c.excerpt, thumb: fileUrl(c.thumb), off: c.off, who: c.who, home: c.home })),
       stats: { ...S.stats, budget: cfg.weeklyBudget * 1000 },
       night: { ...S.night, until: cfg.night.until },
       agents: this.agents,
@@ -561,9 +575,10 @@ class Office extends EventEmitter {
       master ? 'Первая картинка — мастер-макет, дальше — адаптации. Проверь: сохранены ли стиль, тексты и иерархия мастера; перекомпоновано ли под формат, а не растянуто; читаемость и поля в каждом размере.' : '',
       'Макеты по порядку картинок: ' + files.slice(0, ad ? 10 : 6).map((r, i) => `${i + 1}) ${r.name} ${r.w}×${r.h}`).join('; '),
       'Канон:\n' + this.library.canonText(2000),
-      lessons ? 'Уроки:\n' + lessons : ''
+      lessons ? 'Уроки:\n' + lessons : '',
+      'Замеры офиса (факты из макетов):\n' + files.slice(0, ad ? 10 : 6).map((r) => `- ${r.name}: ${measureLine(r.facts)}`).join('\n')
     ].filter(Boolean).join('\n\n');
-    const r = await this.agent('critic', t, { system: P.critic, prompt, images, cwd: t.dir, tools: [], schema: P.CRITIC_SCHEMA, maxTurns: 4, maxUsd: 1.5, status: 'проверяет по канону' });
+    const r = await this.agent('critic', t, { system: P.critic + P.checkRules(this.library.checkText()), prompt, images, cwd: t.dir, tools: [], schema: P.CRITIC_SCHEMA, maxTurns: 4, maxUsd: 1.5, status: 'проверяет по канону' });
     const v = r.structured || parseJson(r.text) || {};
     const score = clamp(Math.round(+v.score || 0), 0, 10);
     return {
@@ -690,6 +705,12 @@ class Office extends EventEmitter {
       .catch((e) => this.log('Библиотекарь не смог: ' + e.message));
   }
 
+  /* ---------- карточки библиотеки ---------- */
+  libCard(id) { const c = this.library.list().find((x) => x.id === id); if (!c) throw new Error('Карточки уже нет'); return c; }
+  libToggle(id, off) { const c = this.libCard(id); this.library.setOff(id, off); this.log((off ? 'Выключена карточка: ' : 'Включена карточка: ') + c.title); this.changed(); return true; }
+  libDelete(id) { const c = this.libCard(id); this.library.remove(id); this.log('Удалена карточка: ' + c.title); this.changed(); return true; }
+  libRestore(id) { const c = this.libCard(id); const home = this.library.restore(id); this.log('Из архива вернулась: ' + c.title); this.changed(); return home; }
+
   /* ---------- расход и оценка ---------- */
   stepOf(t) { return t.kind === 'creator' ? (t.concepts && t.concepts.length ? 'build' : 'ideas') : t.kind; }
   unitsOf(t, step) { return step === 'build' ? (t.concepts || []).length || 1 : step === 'adapt' ? (t.sizes || []).length || 1 : 1; }
@@ -782,7 +803,14 @@ class Office extends EventEmitter {
     const f = [];
     const yes = (b) => (b ? 'да' : 'нет');
     if (d && d.title !== undefined) {
+      const m = d.m || {};
       f.push(['ПК: CSS-анимаций найдено', String(d.anims || 0) + (d.anims ? '' : ' (или они на JS)')]);
+      if (d.m) {
+        f.push(['ПК: длинных строк (больше 80 знаков)', `${m.longLines}${m.lineMax ? ' · самая длинная ≈ ' + m.lineMax : ''}`]);
+        f.push(['ПК: тесный межстрочный (меньше 1,3)', String(m.tight)]);
+        f.push(['Заголовки ближе к чужому блоку, чем к своему', String(m.headGap)]);
+        f.push(['Отступы: разных значений · вне шага 4 px', `${m.spacingDistinct} · ${m.spacingOff} из ${m.spacingTotal}`]);
+      }
       f.push(['prefers-reduced-motion гасит анимации', yes(d.reducedMotionOff)]);
       f.push(['ПК: самый мелкий текст', (d.minFont || 0) + ' px']);
       f.push(['Разных размеров шрифта', String(d.fontSizes || 0)]);
@@ -795,7 +823,9 @@ class Office extends EventEmitter {
     }
     if (ph && ph.title !== undefined) {
       f.push(['Телефон: прокрутка вбок', yes(ph.overflowX)]);
-      f.push(['Телефон: кнопок и ссылок меньше 40 px', String(ph.smallTargets || 0)]);
+      f.push(['Телефон: кнопок и ссылок меньше 44 px', String(ph.smallTargets || 0)]);
+      if (ph.m) f.push(['Телефон: текст ближе 12 px к краю экрана', String(ph.m.nearEdge)]);
+      if (ph.m) f.push(['Телефон: длинных строк (больше 80 знаков)', String(ph.m.longLines)]);
       f.push(['Телефон: полей с шрифтом меньше 16 px', String(ph.smallInputs || 0)]);
       f.push(['Телефон: самый мелкий текст', (ph.minFont || 0) + ' px']);
       f.push(['Телефон: CSS-анимаций найдено', String(ph.anims || 0)]);
@@ -840,7 +870,7 @@ class Office extends EventEmitter {
       }
     }
     const prompt = [`Андрий просит разобрать: ${t.text.replace(/https?:\/\/\S+/g, '').trim() || 'дизайн и UX'}`, lines.join('\n'), 'Картинки по порядку: снимки ПК, потом телефона, потом макеты.'].join('\n\n');
-    const r = await this.agent('reviewer', t, { system: P.reviewer(this.library.canonText()), prompt, images: images.slice(0, 14), cwd: t.dir, tools: [], schema: P.REVIEW_SCHEMA, maxTurns: 4, maxUsd: 4, status: 'разбирает дизайн и UX' });
+    const r = await this.agent('reviewer', t, { system: P.reviewer(this.library.canonText()) + P.checkRules(this.library.checkText()), prompt, images: images.slice(0, 14), cwd: t.dir, tools: [], schema: P.REVIEW_SCHEMA, maxTurns: 4, maxUsd: 4, status: 'разбирает дизайн и UX' });
     const v = r.structured || parseJson(r.text) || {};
     const txt = (x, n) => String(x == null ? '' : x).slice(0, n);
     const arr = (x) => (Array.isArray(x) ? x : []);
@@ -970,7 +1000,7 @@ class Office extends EventEmitter {
   async ideate(t) {
     const shifts = P.pickShifts(4);
     const seen = [
-      ...this.library.list().filter((c) => c.shelf === 'concepts').slice(0, 20).map((c) => `${c.title} — ${c.excerpt.slice(0, 100)}`),
+      ...this.library.list().filter((c) => c.shelf === 'concepts' && !c.off).slice(0, 20).map((c) => `${c.title} — ${c.excerpt.slice(0, 100)}`),
       ...(this.S.ideasSeen || []).slice(0, 30).map((x) => `${x.title} — ${x.idea}`)
     ].slice(0, 40);
     const banned = (t.ideasOld || []).map((x) => `${x.title} — ${x.idea}`);
@@ -1034,9 +1064,10 @@ class Office extends EventEmitter {
       t.cliches && t.cliches.length ? 'Клише категории (запрещено): ' + t.cliches.join('; ') : '',
       seen ? 'Уже было в офисе: ' + seen : '',
       'Картинки по порядку: ' + order.join(' | '),
-      'Канон:\n' + this.library.canonText(1800)
+      'Канон:\n' + this.library.canonText(1800),
+      'Замеры офиса (факты из макетов):\n' + files.map((r) => `- ${r.name}: ${measureLine(r.facts)}`).join('\n')
     ].filter(Boolean).join('\n\n');
-    const r = await this.agent('critic', t, { system: P.creatorCritic, prompt, images: images.slice(0, 20), cwd: t.dir, tools: [], schema: P.CRITIC_SCHEMA, maxTurns: 4, maxUsd: 2, status: 'проверяет новизну и ремесло' });
+    const r = await this.agent('critic', t, { system: P.creatorCritic + P.checkRules(this.library.checkText()), prompt, images: images.slice(0, 20), cwd: t.dir, tools: [], schema: P.CRITIC_SCHEMA, maxTurns: 4, maxUsd: 2, status: 'проверяет новизну и ремесло' });
     const v = r.structured || parseJson(r.text) || {};
     const score = clamp(Math.round(+v.score || 0), 0, 10);
     return {

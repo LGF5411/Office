@@ -37,6 +37,38 @@ const pngSize = (f) => { const b = fs.readFileSync(f); return [b.readUInt32BE(16
   ok(lib0 >= 8, 'библиотека засеяна каноном: ' + lib0);
   await win.screenshot({ path: path.join(SHOTS, '01-office.png') });
 
+  // Библиотека: правила исполнения, выключить, архив → вернуть, удалить
+  const l0 = await win.evaluate(() => window.office.get());
+  ok(l0.library.filter((c) => c.shelf === 'canon' && c.who === 'check').length === 4, 'в Каноне 4 правила исполнения «только для проверки»');
+  const wow = l0.library.find((c) => c.title === 'Вау — через мягкость');
+  await win.click('[data-v="library"]');
+  await win.click('[data-act="shelf"][data-s="canon"]');
+  await win.click(`[data-act="libToggle"][data-id="${wow.id}"]`);
+  await win.waitForFunction((id) => window.__S.library.find((c) => c.id === id).off, wow.id, { timeout: 5000 });
+  await win.waitForSelector('.lc.off');
+  await win.waitForTimeout(400);
+  await win.screenshot({ path: path.join(SHOTS, '20-library-off.png') });
+  const rec = l0.library.find((c) => c.shelf === 'recipes');
+  await win.click('[data-act="shelf"][data-s="recipes"]');
+  await win.click(`[data-act="libArchive"][data-id="${rec.id}"]`);
+  await win.waitForFunction(() => window.__S.library.some((c) => c.shelf === 'archive' && c.home === 'recipes'), null, { timeout: 5000 });
+  await win.click('[data-act="shelf"][data-s="archive"]');
+  const arch = (await win.evaluate(() => window.office.get())).library.find((c) => c.shelf === 'archive' && c.home === 'recipes');
+  await win.click(`[data-act="libRestore"][data-id="${arch.id}"]`);
+  await win.waitForFunction(() => window.__S.library.some((c) => c.shelf === 'recipes') && !window.__S.library.some((c) => c.shelf === 'archive' && c.home === 'recipes'), null, { timeout: 5000 });
+  ok(true, 'рецепт ушёл в архив и вернулся на полку «Рецепты»');
+  const noteId = await win.evaluate(async () => (await window.office.act('libAdd', { shelf: 'notes', title: 'Временная заметка', text: 'Удалить в тесте.' })).data);
+  const noteFile = (await win.evaluate(() => window.office.get())).library.find((c) => c.id === noteId).file;
+  await win.click('[data-act="shelf"][data-s="notes"]');
+  await win.click(`.lc [data-act="libDel"][data-id="${noteId}"]`);
+  await win.waitForSelector('.lc .confirm');
+  await win.waitForTimeout(300);
+  await win.screenshot({ path: path.join(SHOTS, '21-library-delete.png') });
+  await win.click(`.lc .confirm [data-act="libDel"][data-id="${noteId}"]`);
+  await win.waitForFunction((id) => !window.__S.library.some((c) => c.id === id), noteId, { timeout: 5000 });
+  ok(!fs.existsSync(noteFile), 'заметка удалена с диска после подтверждения');
+  await win.click('[data-v="office"]');
+
   // Задача с фото, архивом и ссылкой
   await win.fill('#brief', 'Баннер 1080×1080 и сторис для весенней коллекции. Мягко и свежо.');
   const tid = await win.evaluate(async (a) => {
@@ -79,6 +111,8 @@ const pngSize = (f) => { const b = fs.readFileSync(f); return [b.readUInt32BE(16
   ok(String(pngSize(path.join(res, 'banner-1080x1080.png'))) === '1080,1080', 'PNG баннера ровно 1080×1080');
   ok(String(pngSize(path.join(res, 'story-1080x1920.png'))) === '1080,1920', 'PNG сторис ровно 1080×1920');
   ok(s.library.some((c) => c.shelf === 'archive' && c.thumb), 'в архиве карточка с превью');
+  const dsys = fs.readFileSync(path.join(s.tasks.find((x) => x.id === tid).dir, 'mock-system.txt'), 'utf8');
+  ok(!/Вау — через мягкость/.test(dsys) && /Иконка у каждого значения/.test(dsys) && !/Близость и отступы/.test(dsys), 'дизайнер не видит выключенную карточку и правила проверки');
 
   const lesson = (await win.evaluate(() => window.office.get())).decisions.find((d) => d.kind === 'lesson');
   await win.click(`[data-act="decide"][data-id="${lesson.id}"][data-a="yes"]`);

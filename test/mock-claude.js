@@ -57,6 +57,7 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
     return { text: 'Сделал ' + files.join(', '), structured: null, ...usage(20000) };
   }
   if (/в режиме «Творец»/.test(sys)) {
+    if (/критик/i.test(sys) && (!/Правила исполнения/.test(sys) || !/Замеры офиса/.test(o.prompt))) throw new Error('критик Творца без правил или замеров');
     await emit('проверяет новизну и ремесло');
     if (!o.images || o.images.length < 5) throw new Error('критик Творца без раскадровки: ' + (o.images || []).length);
     return { text: '', structured: { pass: true, score: 8, summary: 'Свежо и аккуратно, движение читается по кадрам.', issues: [] }, ...usage(5000) };
@@ -64,6 +65,7 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
   if (/Ты — ревьюер/.test(sys)) {
     await emit('смотрит первый экран и путь к действию');
     if (!o.images || o.images.length < 2) throw new Error('ревьюеру мало снимков: ' + (o.images || []).length);
+    if (!/Правила исполнения/.test(sys)) throw new Error('ревьюер без правил исполнения');
     if (/Сайт http/.test(o.prompt) && !/Автопроверки/.test(o.prompt)) throw new Error('ревьюер без автопроверок');
     return { text: '', structured: { score: 6, summary: 'Тёплый и понятный первый экран, но на телефоне главная кнопка уходит вниз, а подписи в подвале слишком мелкие.', strengths: ['Ясный заголовок и тёплая палитра', 'Одна главная кнопка без конкурентов'], issues: [
       { area: 'UX', severity: 'критично', where: 'первый экран, телефон', problem: 'Кнопка «Заказать» ниже сгиба — до неё надо листать.', fix: 'Поднять кнопку под заголовок, вступление сократить до строки.', principle: 'Главное действие видно без прокрутки' },
@@ -91,6 +93,8 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
   }
   if (/графический дизайнер/.test(sys)) {
     await emit('читает brief.md');
+    if (/Правила исполнения/.test(sys)) throw new Error('правила проверки попали дизайнеру');
+    fs.writeFileSync(path.join(o.cwd, 'mock-system.txt'), sys);
     const brief = fs.readFileSync(path.join(o.cwd, 'brief.md'), 'utf8');
     const img = (fs.readdirSync(path.join(o.cwd, 'inputs')).find((f) => /\.png$/i.test(f)) || '');
     await emit('пишет banner-1080x1080.html');
@@ -105,6 +109,8 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
   if (/критик/.test(sys)) {
     await emit('проверяет по канону');
     if (!o.images || !o.images.length) throw new Error('критик без картинок');
+    if (!/Правила исполнения/.test(sys) || !/Близость и отступы/.test(sys)) throw new Error('критик без правил исполнения');
+    if (!/Замеры офиса/.test(o.prompt) || !/самый мелкий текст \d/.test(o.prompt) || !/текст до края \d+ px/.test(o.prompt)) throw new Error('критик без замеров: ' + o.prompt.slice(-300));
     if (/razmery/.test(o.cwd) && (!/мастер-макет/.test(o.prompt) || o.images.length < 2)) throw new Error('критик адаптации без мастера');
     const pass = n % 2 === 0;
     return { text: '', structured: { pass, score: pass ? 8 : 5, summary: pass ? 'Аккуратно, иерархия читается.' : 'Заголовок слабый, мало воздуха.', issues: pass ? [] : [{ file: 'banner-1080x1080', problem: 'заголовок теряется', fix: 'усилить вес и дать воздух' }] }, ...usage(4000) };

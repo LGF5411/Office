@@ -246,4 +246,12 @@ const IDEAS_SCHEMA = {
   }
 };
 
-module.exports = { designer, critic, chief, curator, librarian, creator, creatorBuild, adaptBuild, creatorCritic, reviewer, caseWriter, pickShifts, GLOBAL_CLICHES, CRITIC_SCHEMA, LESSON_SCHEMA, GUIDE_SCHEMA, IDEAS_SCHEMA, REVIEW_SCHEMA, CASE_SCHEMA };
+// Правила исполнения из библиотеки (полка «Канон», карточки «для проверки») — только критику и ревьюеру
+const checkRules = (check) => (check ? `
+
+Правила исполнения — твой чек-лист для проверки (дизайнеру их не дают, чтобы идеи не становились одинаковыми):
+${check}
+Применяй то, что относится к формату: баннеру не нужны состояния кнопок, сайту — нужны. Один явно задуманный смелый ход, нарушающий ритм, — не ошибка. Не снижай оценку за смелую идею, если исполнение аккуратное. Замеры офиса — факты: верь им больше, чем глазу, и называй конкретное место.` : '');
+
+module.exports = {
+  checkRules, designer, critic, chief, curator, librarian, creator, creatorBuild, adaptBuild, creatorCritic, reviewer, caseWriter, pickShifts, GLOBAL_CLICHES, CRITIC_SCHEMA, LESSON_SCHEMA, GUIDE_SCHEMA, IDEAS_SCHEMA, REVIEW_SCHEMA, CASE_SCHEMA };

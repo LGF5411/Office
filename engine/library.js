@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { slug, ensureDir } = require('./util');
+const { slug, ensureDir, readJson, writeJson } = require('./util');
 
 const SHELVES = ['canon', 'guides', 'lessons', 'recipes', 'refs', 'concepts', 'archive', 'notes'];
 
@@ -44,7 +44,11 @@ const SEED = [
   ['canon', 'Смелые идеи со вкусом', ['идеи', 'уникальность'], 'Пробуй необычное, а не прячься в стандартные шаблоны «потому что так не делают». Повторы в работах — ошибка. Но смелость — со вкусом и с пользой для задачи.'],
   ['canon', 'Поля на широких экранах', ['сетка', 'поля', '1920'], 'На 1920 содержимое держится ближе к центру, куда смотрит глаз, но не сжимается в узкую колонку. Текст ближе к краям, чем кажется нужным.'],
   ['canon', 'Анимации работают и на ПК', ['анимация', 'пк'], 'Никогда не выключай анимации через prefers-reduced-motion. Проверяй на ПК 1920 так же, как на телефоне.'],
-  ['recipes', 'Баннер: как собрать', ['баннер', 'размеры', 'иерархия'], '1. Одна мысль на баннер.\n2. Иерархия: главное → подпись → кнопка или лого.\n3. Безопасные поля — не меньше 6% короткой стороны.\n4. Текст на 1080 px — не мельче 24 px, подписи — не мельче 20 px.\n5. Лого не ближе 12 px к краю.\n6. Тест: смысл читается за 2 секунды.\n7. Набор размеров: сначала мастер, потом адаптации без потери композиции.']
+  ['recipes', 'Баннер: как собрать', ['баннер', 'размеры', 'иерархия'], '1. Одна мысль на баннер.\n2. Иерархия: главное → подпись → кнопка или лого.\n3. Безопасные поля — не меньше 6% короткой стороны.\n4. Текст на 1080 px — не мельче 24 px, подписи — не мельче 20 px.\n5. Лого не ближе 12 px к краю.\n6. Тест: смысл читается за 2 секунды.\n7. Набор размеров: сначала мастер, потом адаптации без потери композиции.'],
+  ['canon', 'Иерархия: один главный', ['иерархия', 'акцент', 'проверка'], 'Один главный элемент на экран или макет и не больше трёх уровней важности. Главное выделяют насыщенностью шрифта, цветом, местом и воздухом вокруг, а не только размером: крупный текст делает дизайн громким.\n\nПроверка прищуром: размой картинку — первым должно читаться главное.\n\nЛишнее — то, что не помогает понять или сделать. Иконки у значений, подписи и пояснения не лишние: их делают тише, а не убирают.', { who: 'check' }],
+  ['canon', 'Близость и отступы', ['отступы', 'близость', 'сетка', 'проверка'], 'Внутренний отступ меньше внешнего в 2–3 раза: заголовок ближе к своему тексту, чем к предыдущему блоку; кнопка ближе к своему тексту, чем к соседней группе.\n\nШкала: 4, 8, 12, 16, 24, 32, 48, 64, 96 — без случайных чисел. Полшага 4 — для мелочей: иконка и подпись, межстрочные.\n\nВоздух — между группами, не внутри и не поровну везде. Группы показывают отступами, а не рамками и подложками. На 1920 растут только крупные отступы.', { who: 'check' }],
+  ['canon', 'Ритм и сетка', ['сетка', 'выравнивание', 'ритм', 'проверка'], 'Края текстов и блоков стоят на общих направляющих и не прыгают от блока к блоку. Оптика важнее математики: круглые иконки, кавычки и треугольник «play» подвигают на глаз на 1–2 px.\n\nОднотипное — одинаково: пропорции, радиусы, отступы, состояния. Радиус выбирают осознанно, иногда это 0.\n\nОдин смелый ход на фоне строгого ритма — замысел, несколько — хаос.', { who: 'check' }],
+  ['canon', 'Читаемость и адаптив', ['читаемость', 'адаптив', 'типографика', 'проверка'], 'Строка текста 45–75 знаков, межстрочный 1,4–1,6 у абзацев (заголовки плотнее, 1,1–1,25). Не больше 4–5 размеров шрифта и двух гарнитур.\n\nТекст не ближе 4–6% короткой стороны к краю макета. На телефоне зона нажатия от 44 px, между соседними кнопками от 8 px, текст не ближе 16 px к краю экрана.\n\nУ кнопок есть состояния: наведение, фокус, нажатие, неактивное. Проверка самыми длинными строками на эстонском и русском (privaatsuspoliitika, достопримечательности) и на ширинах 390, 768, 1440, 1920.', { who: 'check' }]
 ];
 
 class Library {
@@ -56,11 +60,25 @@ class Library {
     this.cache = null;
   }
 
-  seedIfEmpty() {
-    if (this.list().length) return false;
-    for (const [shelf, title, tags, body] of SEED) this.add(shelf, { title, tags, body, source: 'правила Андрия' });
-    return true;
+  // Посев: новые карточки из SEED приходят и в старые библиотеки, но удалённое им не возвращается (.seeds.json)
+  seed() {
+    const mark = path.join(this.root, '.seeds.json');
+    const done = new Set(readJson(mark, []));
+    const all = this.list();
+    let added = 0;
+    for (const [shelf, title, tags, body, extra = {}] of SEED) {
+      const key = slug(title);
+      if (done.has(key)) continue;
+      if (!all.some((c) => c.seed === key || c.title.toLowerCase() === title.toLowerCase())) {
+        this.add(shelf, { title, tags, body, source: extra.who === 'check' ? 'правила исполнения' : 'правила Андрия', who: extra.who || '', seed: key });
+        added++;
+      }
+      done.add(key);
+    }
+    writeJson(mark, [...done]);
+    return added;
   }
+  seedIfEmpty() { return this.seed(); }
 
   file(id) {
     const [shelf, name] = String(id).split('/');
@@ -88,9 +106,13 @@ class Library {
             palette: Array.isArray(meta.palette) ? meta.palette.filter((x) => /^#[0-9a-f]{3,8}$/i.test(x)) : [],
             fonts: Array.isArray(meta.fonts) ? meta.fonts : [],
             used: +meta.used || 0,
+            off: meta.off === '1' || meta.off === 'true',
+            who: meta.who === 'check' ? 'check' : '',
+            seed: meta.seed || '',
+            home: SHELVES.includes(meta.shelf) ? meta.shelf : '',
             thumb: thumb && fs.existsSync(thumb) ? thumb : '',
             body,
-            excerpt: body.split(/\n\s*\n/)[0].replace(/^#+\s*/gm, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)
+            excerpt: body.split(/\n\s*\n/)[0].replace(/^#+\s*/gm, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().replace(/^(.{157})[\s\S]{4,}$/, (m, a) => a.replace(/\s+\S*$/, '').replace(/[\s,;:—–-]+$/, '') + '…')
           });
         } catch (e) { /* битую карточку пропускаем */ }
       }
@@ -100,12 +122,12 @@ class Library {
     return out;
   }
 
-  add(shelf, { title, body, tags = [], source = '', palette = [], fonts = [], thumb = '' }) {
+  add(shelf, { title, body, tags = [], source = '', palette = [], fonts = [], thumb = '', who = '', seed = '' }) {
     if (!SHELVES.includes(shelf)) shelf = 'notes';
     const dir = path.join(this.root, shelf);
     let name = slug(title) + '.md', i = 2;
     while (fs.existsSync(path.join(dir, name))) name = slug(title) + '-' + (i++) + '.md';
-    const meta = { title, shelf, tags, source, palette, fonts, thumb, created: new Date().toISOString().slice(0, 16).replace('T', ' '), used: 0 };
+    const meta = { title, shelf, tags, source, palette, fonts, thumb, who, seed, created: new Date().toISOString().slice(0, 16).replace('T', ' '), used: 0 };
     fs.writeFileSync(path.join(dir, name), serialize(meta, body), 'utf8');
     this.cache = null;
     return shelf + '/' + name;
@@ -116,6 +138,40 @@ class Library {
     const to = path.join(this.root, 'archive', path.basename(from));
     fs.renameSync(from, fs.existsSync(to) ? to.replace(/\.md$/, '-' + Date.now() + '.md') : to);
     this.cache = null;
+  }
+
+  // Выключенная карточка остаётся на полке, но агенты её не видят
+  setOff(id, off) {
+    const f = this.file(id);
+    const { meta, body } = parse(fs.readFileSync(f, 'utf8'));
+    if (off) meta.off = '1'; else delete meta.off;
+    fs.writeFileSync(f, serialize(meta, body), 'utf8');
+    this.cache = null;
+  }
+
+  remove(id) {
+    const f = this.file(id);
+    if (!fs.existsSync(f)) throw new Error('Карточки уже нет');
+    const { meta } = parse(fs.readFileSync(f, 'utf8'));
+    fs.unlinkSync(f);
+    this.cache = null;
+    const root = path.resolve(this.root), th = meta.thumb ? path.resolve(root, meta.thumb) : '';
+    if (th && th.startsWith(root + path.sep) && /[\\/]assets[\\/]/.test(th) && !this.list().some((c) => c.thumb && path.resolve(c.thumb) === th)) {
+      try { fs.unlinkSync(th); } catch (e) { /* превью уже нет */ }
+    }
+  }
+
+  // Из архива — обратно на полку, где карточку создали
+  restore(id) {
+    const from = this.file(id);
+    const { meta } = parse(fs.readFileSync(from, 'utf8'));
+    const home = SHELVES.includes(meta.shelf) && meta.shelf !== 'archive' ? meta.shelf : null;
+    if (!home) throw new Error('Эту карточку создали в архиве — возвращать её некуда');
+    let to = path.join(this.root, home, path.basename(from));
+    if (fs.existsSync(to)) to = to.replace(/\.md$/, '-' + Date.now() + '.md');
+    fs.renameSync(from, to);
+    this.cache = null;
+    return home;
   }
 
   bump(ids) {
@@ -134,7 +190,7 @@ class Library {
     const q = [...new Set(terms(query))];
     if (!q.length) return [];
     return this.list()
-      .filter((c) => c.shelf !== 'archive' && (!shelves || shelves.includes(c.shelf)))
+      .filter((c) => c.shelf !== 'archive' && !c.off && c.who !== 'check' && (!shelves || shelves.includes(c.shelf)))
       .map((c) => {
         const head = new Set(terms(c.title + ' ' + c.tags.join(' ')));
         const body = new Set(terms(c.body));
@@ -148,8 +204,15 @@ class Library {
       .map((x) => x.c);
   }
 
+  // Канон для тех, кто делает (дизайнер, Творец, главный): включённое, без правил проверки
   canonText(max = 3200) {
-    const t = this.list().filter((c) => c.shelf === 'canon').map((c) => `• ${c.title}: ${c.body.replace(/\s+/g, ' ')}`).join('\n');
+    const t = this.list().filter((c) => c.shelf === 'canon' && !c.off && c.who !== 'check').map((c) => `• ${c.title}: ${c.body.replace(/\s+/g, ' ')}`).join('\n');
+    return t.slice(0, max);
+  }
+
+  // Правила исполнения — только для критика и ревьюера
+  checkText(max = 3600) {
+    const t = this.list().filter((c) => c.shelf === 'canon' && !c.off && c.who === 'check').map((c) => `• ${c.title}: ${c.body.replace(/\s+/g, ' ')}`).join('\n');
     return t.slice(0, max);
   }
 

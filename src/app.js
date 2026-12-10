@@ -25,6 +25,7 @@
     chip: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
     flag: 'M5 21V4h12l-2.5 4 2.5 4H5',
     eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    eyeOff: 'M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17.6 17.6 0 0 1-2.9 3.7M6.6 6.6C3.8 8.3 2 12 2 12s4 7 10 7c1.9 0 3.6-.6 5.1-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2',
     lock: 'M5 11h14v10H5zM8 11V8a4 4 0 0 1 8 0v3',
     monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
     star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
@@ -91,7 +92,7 @@
   ];
   const AREA = { UX: 'compass', 'визуал': 'paint', 'типографика': 'type', 'адаптив': 'phone', 'анимации': 'play', 'текст': 'file', 'доступность': 'eye', 'скорость': 'zap' };
   const SEVI = { 'критично': ['alert', 'rose'], 'важно': ['flag', 'peach'], 'мелочь': ['minus', 'grey'] };
-  const FACTI = [[/анимац/i, 'play'], [/прокрутка/i, 'phone'], [/кнопок|ссылок/i, 'target'], [/полей/i, 'phone'], [/текст|шрифт/i, 'type'], [/H1/, 'flag'], [/Картинки/i, 'photo'], [/Загрузка/i, 'zap'], [/Язык/i, 'globe'], [/Описание/i, 'search']];
+  const FACTI = [[/к краю/i, 'phone'], [/строк|межстрочн/i, 'type'], [/Заголовки/i, 'flag'], [/Отступы/i, 'resize'], [/анимац/i, 'play'], [/прокрутка/i, 'phone'], [/кнопок|ссылок/i, 'target'], [/полей/i, 'phone'], [/текст|шрифт/i, 'type'], [/H1/, 'flag'], [/Картинки/i, 'photo'], [/Загрузка/i, 'zap'], [/Язык/i, 'globe'], [/Описание/i, 'search']];
   const factIcon = (k) => (FACTI.find(([r]) => r.test(k)) || [0, 'check'])[1];
   const TEAM = [
     { id: 'designer', name: 'Графический дизайнер', short: 'Дизайнер', ini: 'ГД', tone: 'mint', stage: 1, role: 'Баннеры, визуалы, макеты' },
@@ -351,6 +352,21 @@
       ${det}
       ${rows}`;
   }
+  const shelfName = (id) => (SHELVES.find((x) => x.id === id) || { name: id }).name;
+  function cardActs(c) {
+    const del = `<button class="icn" data-act="libDel" data-id="${esc(c.id)}" title="Удалить навсегда" aria-label="Удалить карточку">${ic('trash', 16)}</button>`;
+    if (c.shelf === 'archive') return `<div class="lcact">${c.home && c.home !== 'archive' ? `<button class="icn" data-act="libRestore" data-id="${esc(c.id)}" title="Вернуть на полку «${esc(shelfName(c.home))}»" aria-label="Вернуть из архива">${ic('undo', 16)}</button>` : ''}${del}</div>`;
+    return `<div class="lcact"><button class="icn" data-act="libToggle" data-id="${esc(c.id)}" data-off="${c.off ? '0' : '1'}" aria-pressed="${c.off}" title="${c.off ? 'Включить — агенты снова будут её видеть' : 'Выключить — агенты перестанут на неё опираться'}" aria-label="${c.off ? 'Включить карточку' : 'Выключить карточку'}">${ic(c.off ? 'eye' : 'eyeOff', 16)}</button><button class="icn" data-act="libArchive" data-id="${esc(c.id)}" title="Убрать в архив" aria-label="Убрать в архив">${ic('box', 16)}</button>${del}</div>`;
+  }
+  function cardFlags(c) {
+    const f = [];
+    if (c.off) f.push(`<span class="fo">${ic('eyeOff', 14)}Выключена — агенты её не видят</span>`);
+    if (c.who === 'check') f.push(`<span>${ic('eye', 14)}Только для проверки: критик и ревьюер</span>`);
+    if (c.shelf === 'archive' && c.home && c.home !== 'archive') f.push(`<span>${ic('undo', 14)}Была на полке «${esc(shelfName(c.home))}»</span>`);
+    const conf = U.delArm === c.id ? `<div class="confirm" role="alert">${ic('alert', 16)}<span>Удалить навсегда? Вернуть будет нельзя.</span><button class="btn sm danger" data-act="libDel" data-id="${esc(c.id)}">Удалить</button><button class="btn sm ghost" data-act="libDelCancel">Отмена</button></div>` : '';
+    return (f.length ? `<div class="flags">${f.join('')}</div>` : '') + conf;
+  }
+  function repaintView() { U.sig.view = ''; onState(S); }
   function nextActs(t) {
     if (t.status !== 'done' || !['design', 'creator', 'adapt'].includes(t.kind) || !(t.renders || []).length) return '';
     const on = (k) => U.panel && U.panel.taskId === t.id && U.panel.kind === k;
@@ -459,11 +475,12 @@
     return `<div><div class="libtop"><div class="shelves" role="group" aria-label="Полки">${SHELVES.map((s) => `<button class="shelf" data-act="shelf" data-s="${s.id}" aria-pressed="${s.id === sh.id}" style="${TONE[s.tone]}">${ic(s.icon, 16)}${s.name}<span class="c">${count(s.id)}</span></button>`).join('')}</div>
       <div class="libbtns"><button class="btn" data-act="noteOpen">${ic('plus', 16)}Карточка</button><button class="btn pri" data-act="addsrc">${ic('compass', 16)}Источники</button></div></div>
       ${form}
-      ${cards.length ? `<div class="cards">${cards.map((c) => `<article class="lc">${c.thumb ? `<img class="cover" src="${esc(c.thumb)}" alt="" loading="lazy">` : ''}<div class="top-row"><span class="ico" style="${TONE[sh.tone]}">${ic(sh.icon, 16)}</span><button class="tlink" data-act="openpath" data-p="${esc(c.file)}" title="Открыть карточку">${esc(c.title)}</button>${c.shelf !== 'archive' ? `<button class="icn" data-act="libArchive" data-id="${esc(c.id)}" title="Убрать в архив" aria-label="Убрать в архив">${ic('box', 16)}</button>` : ''}</div>
+      ${cards.length ? `<div class="cards">${cards.map((c) => `<article class="lc${c.off ? ' off' : ''}">${c.thumb ? `<img class="cover" src="${esc(c.thumb)}" alt="" loading="lazy">` : ''}<div class="top-row"><span class="ico" style="${TONE[sh.tone]}">${ic(sh.icon, 16)}</span><button class="tlink" data-act="openpath" data-p="${esc(c.file)}" title="Открыть карточку">${esc(c.title)}</button></div>
+        ${cardFlags(c)}
         ${c.palette.length ? `<div class="swatches">${c.palette.map((x) => `<i style="background:${esc(x)}" title="${esc(x)}"></i>`).join('')}</div>` : ''}
         ${c.fonts.length ? `<div class="d fl">${ic('notebook', 14)}${esc(c.fonts.join(', '))}</div>` : ''}
         <div class="d">${esc(c.excerpt)}</div>
-        <div class="f">${c.source ? `<span>${ic('link', 14)}${esc(c.source)}</span>` : ''}<span>${ic('repeat', 14)}применяли ${c.used}</span></div></article>`).join('')}</div>`
+        <div class="f">${c.source ? `<span>${ic('link', 14)}${esc(c.source)}</span>` : ''}<span>${ic('repeat', 14)}применяли ${c.used}</span>${cardActs(c)}</div></article>`).join('')}</div>`
         : `<section class="card"><div class="empty">${ic(sh.icon, 28)}<div>Полка пока пустая</div></div></section>`}</div>`;
   }
   function team() {
@@ -496,7 +513,7 @@
         <div class="acts"><button class="btn" data-act="openws">${ic('folder', 16)}Открыть</button><button class="btn ghost" data-act="workspace">Сменить</button></div>
       </section>
       <section class="card"><div class="h">${ic('chip', 18)}<span>Модели</span></div>
-        ${TEAM.filter((m) => m.stage === 1).map((m) => `<div class="field"><label for="m-${m.id}">${av(m.id, 'sm', null)}<span>${m.name}<small>${MODEL_HINT[m.id]}</small></span></label>${sel('m-' + m.id, cfg.models[m.id], MODELS, `data-model="${m.id}"`)}</div>`).join('')}
+        ${TEAM.filter((m) => m.stage === 1).map((m) => `<div class="field mrow"><label for="m-${m.id}">${av(m.id, 'sm', null)}<span>${m.name}<small>${MODEL_HINT[m.id]}</small></span></label>${sel('m-' + m.id, cfg.models[m.id], MODELS, `data-model="${m.id}"`)}</div>`).join('')}
       </section>
       <section class="card"><div class="h">${ic('moon', 18)}<span>Ночная смена</span></div>
         <div class="field"><span class="l">${ic('moon', 16)}Включена</span><button class="switch" data-act="night" aria-pressed="${S.night.on}" aria-label="Ночная смена"><span class="knob"></span></button></div>
@@ -693,7 +710,25 @@
       const r = await act('libAdd', n);
       if (r.ok) { U.note = null; U.shelf = n.shelf; renderView(); toast('book', 'Карточка на полке', 'lav'); }
     },
-    libArchive: (el) => act('libArchive', { id: el.dataset.id }),
+    libArchive: (el) => act('libArchive', { id: el.dataset.id }).then((r) => r.ok && toast('box', 'В архиве — оттуда можно вернуть', 'lav')),
+    libToggle: async (el) => {
+      const off = el.dataset.off === '1';
+      const r = await act('libToggle', { id: el.dataset.id, off });
+      if (r.ok) toast(off ? 'eyeOff' : 'eye', off ? 'Выключена — агенты её не видят' : 'Снова включена', 'lav');
+    },
+    libDel: async (el) => {
+      const id = el.dataset.id;
+      clearTimeout(U.delT);
+      if (U.delArm !== id) { U.delArm = id; U.delT = setTimeout(() => { U.delArm = null; repaintView(); }, 8000); repaintView(); return; }
+      U.delArm = null;
+      const r = await act('libDelete', { id });
+      if (r.ok) toast('trash', 'Карточка удалена', 'rose');
+    },
+    libDelCancel: () => { clearTimeout(U.delT); U.delArm = null; repaintView(); },
+    libRestore: async (el) => {
+      const r = await act('libRestore', { id: el.dataset.id });
+      if (r.ok) toast('undo', 'Вернулась на полку «' + shelfName(r.data) + '»', 'mint');
+    },
     openpath: (el) => act('open', { kind: 'path', path: el.dataset.p }),
     openws: () => act('open', { kind: 'workspace' }),
     workspace: () => act('workspace'),

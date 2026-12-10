@@ -109,6 +109,9 @@ async function act(type, p) {
       return id;
     }
     case 'libArchive': office.library.archive(String(p.id)); office.changed(); return true;
+    case 'libToggle': return office.libToggle(String(p.id), !!p.off);
+    case 'libDelete': return office.libDelete(String(p.id));
+    case 'libRestore': return office.libRestore(String(p.id));
     default: throw new Error('Неизвестное действие');
   }
 }
