@@ -23,7 +23,7 @@ function measureLine(f) {
   ].filter(Boolean).join('; ');
 }
 
-const IMG = /\.(png|jpe?g|webp|gif)$/i;
+const IMG = /\.(png|jpe?g|webp|avif|gif)$/i;
 const FRAMES = [0.3, 0.8, 1.4, 2.2]; // раскадровка «Творца», секунды
 const HARD = ['abort', 'auth', 'limit'];
 const short = (s, n = 40) => (String(s).length > n ? String(s).slice(0, n - 1) + '…' : String(s));
@@ -169,7 +169,7 @@ class Office extends EventEmitter {
 
   snapshot() {
     const S = this.S, cfg = this.cfg;
-    const pubThumb = (x) => ({ name: x.name, w: x.w, h: x.h, url: fileUrl(x.path), full: x.full, html: x.html || '', frames: (x.frames || []).map(fileUrl) });
+    const pubThumb = (x) => ({ name: x.name, w: x.w, h: x.h, url: fileUrl(x.path), full: x.full, src: fileUrl(x.full || x.path), html: x.html || '', frames: (x.frames || []).map(fileUrl) });
     return {
       version: this.version,
       workspace: cfg.workspace,
@@ -181,7 +181,7 @@ class Office extends EventEmitter {
         now: t.now || null, error: t.error || '', tokens: t.tokens || 0, dir: t.dir || '', chief: t.chiefUsed || 0, phase: t.phase || null,
         pct: t.pct != null ? Math.round(t.pct * 10) / 10 : null, caseHtml: t.caseHtml || '', report: t.report || '', srcTitle: t.src ? t.src.title || '' : '',
         concepts: t.concepts ? t.concepts.map((c) => ({ title: c.title, file: c.file })) : null,
-        renders: (t.renders || []).map((r) => ({ name: r.name, w: r.w, h: r.h, url: fileUrl(r.thumb), full: r.png, html: r.html || '', frames: (r.frames || []).map((f) => fileUrl(f.file)) })),
+        renders: (t.renders || []).map((r) => ({ name: r.name, w: r.w, h: r.h, url: fileUrl(r.thumb), full: r.png, src: fileUrl(r.png), html: r.html || '', frames: (r.frames || []).map((f) => fileUrl(f.file)) })),
         review: t.reviews && t.reviews.length ? t.reviews[t.reviews.length - 1] : null
       })),
       decisions: S.decisions.map((d) => ({ ...d, thumbs: (d.thumbs || []).map(pubThumb) })),
@@ -233,6 +233,10 @@ class Office extends EventEmitter {
   /* ---------- агент ---------- */
   async agent(role, t, opts) {
     const model = opts.model || this.cfg.models[role] || 'sonnet';
+    // Потолки рассчитаны на Sonnet: дороже модель — выше потолок; после сбоя по потолку «Попробовать снова» удваивает его
+    const boost = (t && t.boost) || 1, PRICE = { haiku: 0.5, sonnet: 1, opus: 2, fable: 3 };
+    if (opts.maxUsd) opts = { ...opts, maxUsd: Math.round(opts.maxUsd * (PRICE[model] || 1) * boost * 100) / 100 };
+    if (opts.maxTurns && boost > 1) opts = { ...opts, maxTurns: Math.round(opts.maxTurns * Math.min(boost, 2)) };
     if (t && (t.stopReq || (t.sos && ['designer', 'critic'].includes(role)))) throw Object.assign(new Error('Остановлено'), { code: 'abort' });
     const ac = new AbortController();
     const id = uid('r');
@@ -250,7 +254,7 @@ class Office extends EventEmitter {
       const next = { fable: 'opus', opus: 'sonnet' }[model];
       if (e.code === 'model' && next) {
         this.log(`Модель ${model} недоступна — ${role} работает на ${next}`);
-        return this.agent(role, t, { ...opts, model: next });
+        return this.agent(role, t, { ...opts, model: next, maxUsd: opts.maxUsd && opts.maxUsd / ((PRICE[model] || 1) * boost) });
       }
       if (e.code === 'auth') { this.conn = { ...this.conn, ok: false, error: '' }; }
       throw e;
@@ -321,6 +325,7 @@ class Office extends EventEmitter {
 
   onTaskError(t, e) {
     this.dropDecisions(t.id, ['pc']);
+    t.lastErr = e.code || 'error';
     if (e.code === 'abort') { t.status = this.closing ? 'queued' : 'stopped'; if (!this.closing) this.log('Остановлено: ' + t.title); return; }
     if (e.code === 'auth') {
       t.status = 'queued';
@@ -458,7 +463,7 @@ class Office extends EventEmitter {
     for (const a of t.attachments.filter((x) => x.kind !== 'link')) {
       try {
         if (/\.zip$/i.test(a.path)) notes.push(`архив ${a.name}: распаковано ${unzipTo(a.path, path.join(inputs, slug(path.basename(a.path, '.zip'))))} файлов`);
-        else copyInto(a.path, inputs);
+        else await this.normImage(copyInto(a.path, inputs));
         if (/\.(rar|7z|tar|gz)$/i.test(a.path)) notes.push(`архив ${a.name} не распакован (умею только zip) — лежит как есть`);
       } catch (e) { notes.push(`не удалось взять ${a.name}: ${e.message}`); }
     }
@@ -705,6 +710,13 @@ class Office extends EventEmitter {
       .catch((e) => this.log('Библиотекарь не смог: ' + e.message));
   }
 
+  // .avif и .webp агенты не открывают — переводим в PNG (Chromium офиса их читает)
+  async normImage(p) {
+    if (!p || !/\.(avif|webp)$/i.test(p) || !this.render.toPng) return p;
+    const out = p.replace(/\.(avif|webp)$/i, '.png');
+    try { await this.render.toPng(p, out); fs.unlinkSync(p); return out; } catch (e) { this.log('Не перевёл в PNG: ' + path.basename(p)); return p; }
+  }
+
   /* ---------- карточки библиотеки ---------- */
   libCard(id) { const c = this.library.list().find((x) => x.id === id); if (!c) throw new Error('Карточки уже нет'); return c; }
   libToggle(id, off) { const c = this.libCard(id); this.library.setOff(id, off); this.log((off ? 'Выключена карточка: ' : 'Включена карточка: ') + c.title); this.changed(); return true; }
@@ -842,7 +854,7 @@ class Office extends EventEmitter {
       try { sources.push({ kind: 'site', ...(await this.render.auditSite(a.url, path.join(t.dir, 'shots'), slug(a.name))) }); } catch (e) { this.log('Сайт не открылся: ' + a.url); }
     }
     for (const a of t.attachments.filter((x) => x.kind !== 'link' && IMG.test(x.path)).slice(0, 8)) {
-      const dest = copyInto(a.path, ensureDir(path.join(t.dir, 'inputs')));
+      const dest = await this.normImage(copyInto(a.path, ensureDir(path.join(t.dir, 'inputs'))));
       if (this.render.imageFit(dest, 1568, dest + '.view.jpg')) {
         const th = this.render.imageFit(dest, 480, dest + '.thumb.jpg');
         sources.push({ kind: 'image', name: path.basename(dest), file: dest, view: dest + '.view.jpg', thumb: th ? dest + '.thumb.jpg' : dest + '.view.jpg' });
@@ -999,6 +1011,8 @@ class Office extends EventEmitter {
 
   async ideate(t) {
     const shifts = P.pickShifts(4);
+    const inDir = path.join(t.dir, 'inputs');
+    const photos = fs.existsSync(inDir) ? fs.readdirSync(inDir).filter((f) => /\.(png|jpe?g)$/i.test(f) && !/\.(view|thumb)\.jpg$/i.test(f)).slice(0, 3).map((f) => path.join(inDir, f)) : [];
     const seen = [
       ...this.library.list().filter((c) => c.shelf === 'concepts' && !c.off).slice(0, 20).map((c) => `${c.title} — ${c.excerpt.slice(0, 100)}`),
       ...(this.S.ideasSeen || []).slice(0, 30).map((x) => `${x.title} — ${x.idea}`)
@@ -1009,9 +1023,11 @@ class Office extends EventEmitter {
       'Сдвиги для концептов (по одному на концепт, по порядку):\n' + shifts.map((x, i) => `${i + 1}. ${x.kind}: ${x.value}`).join('\n'),
       seen.length ? 'Уже было в офисе — не повторяй:\n' + seen.map((x) => '• ' + x).join('\n') : '',
       banned.length ? 'Андрий попросил другие идеи. Эти он уже видел — не повторяй ни их, ни их приёмы:\n' + banned.map((x) => '• ' + x).join('\n') : '',
-      'Бриф и файлы — в brief.md и inputs/. Верни 4 концепта.'
+      photos.length ? `Фото из inputs/ (${photos.map((p) => path.basename(p)).join(', ')}) уже приложены к этому сообщению — не открывай их через Read.` : '',
+      'Бриф — в brief.md. Верни 4 концепта.'
     ].filter(Boolean).join('\n\n');
-    const r = await this.agent('creator', t, { system: P.creator(this.library.canonText()), prompt, cwd: t.dir, read: [this.library.root], tools: ['Read', 'Glob'], schema: P.IDEAS_SCHEMA, maxTurns: 10, maxUsd: 3, status: 'выписывает клише' });
+    const images = photos.map((p) => this.render.imageFit(p, 1200)).filter(Boolean).map((b) => ({ type: 'image/jpeg', data: b.toString('base64') }));
+    const r = await this.agent('creator', t, { system: P.creator(this.library.canonText()), prompt, images, cwd: t.dir, read: [this.library.root], tools: ['Read', 'Glob'], schema: P.IDEAS_SCHEMA, maxTurns: 8, maxUsd: 3, status: 'выписывает клише' });
     const v = r.structured || parseJson(r.text) || {};
     const txt = (x, n) => String(x == null ? '' : x).slice(0, n);
     const ideas = (Array.isArray(v.ideas) ? v.ideas : []).slice(0, 4).map((x, i) => ({
@@ -1110,7 +1126,7 @@ class Office extends EventEmitter {
         this.setNow('curator', t, 'снимает ' + a.name);
         try { sources.push({ kind: 'site', ...(await this.render.captureSite(a.url, path.join(t.dir, 'shots'), slug(a.name))) }); } catch (e) { this.log('Сайт не открылся: ' + a.url); }
       } else if (IMG.test(a.path)) {
-        const dest = copyInto(a.path, ensureDir(path.join(t.dir, 'photos')));
+        const dest = await this.normImage(copyInto(a.path, ensureDir(path.join(t.dir, 'photos'))));
         const view = this.render.imageFit(dest, 1568, dest + '.view.jpg');
         const thumb = this.render.imageFit(dest, 480, dest + '.thumb.jpg');
         sources.push({ kind: 'photo', name: path.basename(dest), file: dest, view: view ? dest + '.view.jpg' : '', thumb: thumb ? dest + '.thumb.jpg' : '' });
@@ -1206,7 +1222,7 @@ class Office extends EventEmitter {
       }
     } else if (d.kind === 'help' && t) {
       if (action === 'accept' && !(t.renders || []).length) { S.decisions.push(d); throw new Error('Принимать нечего — макетов нет'); }
-      if (action === 'retry') { if (comment) t.feedback.push(comment); t.attempt = 1; this.requeue(t, true); } else if (action === 'accept') { await this.deliver(t); } else { t.status = 'stopped'; }
+      if (action === 'retry') { if (['budget', 'turns'].includes(t.lastErr)) t.boost = Math.min(4, (t.boost || 1) * 2); if (comment) t.feedback.push(comment); t.attempt = 1; this.requeue(t, true); } else if (action === 'accept') { await this.deliver(t); } else { t.status = 'stopped'; }
     } else if (d.kind === 'concepts' && t) {
       if (action === 'draw') {
         const picks = [...new Set((extra.picks || []).map(Number))].filter((i) => t.ideas && t.ideas[i]);

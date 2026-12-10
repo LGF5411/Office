@@ -49,8 +49,11 @@ function classify(msg) {
     return new OfficeError('limit', 'Лимит Claude исчерпан', { until: m ? +m[1] * 1000 : Date.now() + 30 * 60000 });
   }
   if (/model.{0,60}(not.{0,12}(found|available|supported|exist)|invalid|access)/i.test(s)) return new OfficeError('model', 'Модель недоступна на твоём плане');
-  if (/max.?turns/i.test(s)) return new OfficeError('turns', 'Агент упёрся в лимит шагов');
-  if (/max.?budget/i.test(s)) return new OfficeError('budget', 'Агент упёрся в лимит стоимости запуска');
+  if (/max(?:imum)?\b.{0,20}turns/i.test(s)) return new OfficeError('turns', 'Агент упёрся в лимит шагов. «Попробовать снова» даст ему вдвое больше шагов.');
+  if (/max(?:imum)?\b.{0,12}budget/i.test(s)) {
+    const m = /\$\s?(\d+(?:[.,]\d+)?)/.exec(s);
+    return new OfficeError('budget', `Шаг упёрся в потолок расхода${m ? ' (' + m[1] + ' $ по ценам API)' : ''}. «Попробовать снова» поднимет потолок для этой задачи вдвое.`);
+  }
   return new OfficeError('error', s.replace(/\s+/g, ' ').trim().slice(0, 300) || 'Ошибка Claude');
 }
 

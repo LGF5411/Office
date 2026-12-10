@@ -98,6 +98,7 @@ async function act(type, p) {
     case 'check': return office.checkConn();
     case 'limits': return office.refreshLimits(true);
     case 'workspace': return changeWorkspace();
+    case 'releases': shell.openExternal('https://github.com/LGF5411/Office/releases/latest'); return true;
     case 'open': return openTarget(p);
     case 'adapt': return office.addAdapt(String(p.taskId), String(p.master || ''), Array.isArray(p.sizes) ? p.sizes.slice(0, 12) : []);
     case 'case': return office.addCase(String(p.taskId), ['en', 'ru', 'et'].includes(p.lang) ? p.lang : 'en');
@@ -127,7 +128,7 @@ function ipc() {
   ipcMain.handle('office:pick', async (e, kind) => {
     if (!ours(e)) return [];
     const filters = {
-      photo: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] }],
+      photo: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg'] }],
       archive: [{ name: 'Архивы', extensions: ['zip', 'rar', '7z', 'tar', 'gz'] }]
     }[kind];
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters });
@@ -147,8 +148,19 @@ function ipc() {
 function setUpd(u) { office.update = u; office.changed(); }
 async function checkUpdates() {
   if (!app.isPackaged || MOCK) return office.update;
-  try { await autoUpdater.checkForUpdates(); } catch (e) { setUpd({ state: 'error', error: String((e && e.message) || e).slice(0, 200) }); }
+  try { await autoUpdater.checkForUpdates(); } catch (e) { updError(e); }
   return office.update;
+}
+// Ошибка обновления: причина видна в Настройках и журнале; до двух повторов через 2 минуты
+let updRetries = 0, updRetryT = null, updLast = '';
+function updError(e) {
+  const msg = String((e && e.message) || e).split('\n')[0].replace(/\s+/g, ' ').slice(0, 240);
+  const phase = office.update && office.update.state === 'downloading' ? 'download' : 'check';
+  if (office.update && office.update.state === 'error' && updLast === msg) return; // событие и отказ промиса — одна ошибка
+  updLast = msg;
+  setUpd({ state: 'error', phase, error: msg, version: office.update && office.update.version });
+  office.log((phase === 'download' ? 'Обновление не скачалось: ' : 'Обновление не проверилось: ') + msg.slice(0, 140));
+  if (updRetries < 2 && !updRetryT) { updRetries++; updRetryT = setTimeout(() => { updRetryT = null; updLast = ''; checkUpdates(); }, 120000); }
 }
 function setupUpdater() {
   if (!app.isPackaged || MOCK) { office.update = { state: 'dev' }; return; }
@@ -162,7 +174,9 @@ function setupUpdater() {
     setUpd({ state: 'ready', version: i.version });
     office.toast('sparkle', 'Обновление ' + i.version + ' готово — установится при перезапуске', 'lav');
   });
-  autoUpdater.on('error', (e) => setUpd({ state: 'error', error: String((e && e.message) || e).slice(0, 200) }));
+  autoUpdater.on('error', updError);
+  autoUpdater.on('update-not-available', () => { updRetries = 0; });
+  autoUpdater.on('update-downloaded', () => { updRetries = 0; });
   setTimeout(checkUpdates, 8000);
   setInterval(checkUpdates, 3 * 3600 * 1000);
 }

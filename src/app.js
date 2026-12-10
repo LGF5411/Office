@@ -322,10 +322,27 @@
     if (t.status === 'done') return `${av(t.kind === 'guide' ? 'curator' : 'librarian', '', '')}<span>${t.kind === 'guide' ? 'Гайды на полке «Гайды»' : 'Сдано — файлы в папке result'}</span>${t.dir && t.kind !== 'guide' ? `<button class="btn sm push" data-act="openpath" data-p="${esc(t.dir + '/result')}">${ic('folder', 16)}Открыть</button>` : ''}`;
     return `${meAv()}<span>Остановлено</span><button class="btn sm push" data-act="resume" data-id="${t.id}">${ic('play', 16)}Продолжить</button>`;
   }
+  // Текст агентов: `код` и **жирный** без сырых значков; длинное — под «Подробнее»
+  const fmt = (x) => esc(x).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  function noteText(x) {
+    const parts = String(x).trim().split(/\n\s*\n/);
+    const head = parts.shift();
+    return `<div class="txt">${fmt(head)}</div>${parts.length ? `<details class="more"><summary>${ic('file', 14)}Подробнее</summary><div class="txt">${fmt(parts.join('\n\n'))}</div></details>` : ''}`;
+  }
+  // Просмотр картинок внутри программы — не зависит от того, чем Windows открывает PNG
+  function paintViewer() {
+    const v = $('#viewer'), V = U.viewer;
+    if (!v) return;
+    if (!V) { v.hidden = true; v.innerHTML = ''; return; }
+    const it = V.items[V.i], many = V.items.length > 1;
+    v.innerHTML = `<div class="vbar"><span>${ic('photo', 16)}${esc(it.name)}${it.size ? ' · ' + esc(it.size) : ''}${many ? ` · ${V.i + 1} из ${V.items.length}` : ''}</span>${it.p ? `<button class="btn sm" data-act="viewShow">${ic('folder', 14)}Показать в папке</button>` : ''}<button class="icn" data-act="viewClose" aria-label="Закрыть просмотр" title="Закрыть (Esc)">${ic('x', 18)}</button></div>
+      <div class="vimg">${many ? `<button class="icn vprev" data-act="viewStep" data-d="-1" aria-label="Предыдущая">${ic('arrow', 18)}</button>` : ''}<img src="${esc(it.src)}" alt="${esc(it.name)}">${many ? `<button class="icn vnext" data-act="viewStep" data-d="1" aria-label="Следующая">${ic('arrow', 18)}</button>` : ''}</div>`;
+    v.hidden = false;
+  }
   function thumbs(list, cls = '') {
     if (!list || !list.length) return '';
     const motion = (r) => (cls !== 'sm' && r.frames && r.frames.length ? `<div class="frames" title="Раскадровка: 0,3 · 0,8 · 1,4 · 2,2 с">${r.frames.map((f, i) => `<img src="${esc(f)}" alt="кадр ${i + 1}" loading="lazy">`).join('')}</div>${r.html ? `<button class="btn ghost sm" data-act="openpath" data-p="${esc(r.html)}">${ic('play', 14)}Живой макет</button>` : ''}` : '');
-    return `<div class="thumbs ${cls}">${list.map((r) => `<div class="thc"><button class="th" data-act="openpath" data-p="${esc(r.full)}" title="Открыть ${esc(r.name)}"><img src="${esc(r.url)}" alt="${esc(r.name)}" loading="lazy"><span>${ic(/^Телефон/.test(r.name) ? 'phone' : /^ПК/.test(r.name) ? 'monitor' : 'photo', 14)}${esc(r.name)}${r.w ? ' · ' + r.w + '×' + r.h : ''}</span></button>${motion(r)}</div>`).join('')}</div>`;
+    return `<div class="thumbs ${cls}">${list.map((r) => `<div class="thc"><button class="th" data-act="view" data-src="${esc(r.src || r.url)}" data-p="${esc(r.full || '')}" data-name="${esc(r.name)}" data-size="${r.w ? r.w + '×' + r.h : ''}" title="Посмотреть ${esc(r.name)}"><img src="${esc(r.url)}" alt="${esc(r.name)}" loading="lazy"><span>${ic(/^Телефон/.test(r.name) ? 'phone' : /^ПК/.test(r.name) ? 'monitor' : 'photo', 14)}${esc(r.name)}${r.w ? ' · ' + r.w + '×' + r.h : ''}</span></button>${motion(r)}</div>`).join('')}</div>`;
   }
   function taskCard() {
     const t = curTask();
@@ -439,7 +456,7 @@
       : `<button class="btn pri" data-act="go" data-v="decisions">Открыть</button>`;
     return `<div class="dec"><span class="ico" style="${TONE[k.tone]}">${ic(k.icon, 18)}</span><div class="body">
       <div class="t">${esc(d.title)}</div><div class="m">${esc(meta)}</div>
-      ${d.text && (full || d.kind === 'lesson' || d.kind === 'pc') ? `<div class="txt">${esc(full ? d.text : d.text.slice(0, 160))}</div>` : ''}
+      ${d.text && (full || d.kind === 'lesson' || d.kind === 'pc') ? (full ? noteText(d.text) : `<div class="txt">${fmt(d.text.slice(0, 160))}</div>`) : ''}
       ${full ? thumbs(d.thumbs) : ''}
       ${full && d.kind === 'concepts' ? ideasBlock(d) : ''}
       ${full && d.kind === 'review' ? reviewBlock(d) : ''}
@@ -499,7 +516,7 @@
     const rules = (title, color, icon, items) => `<div><div class="k" style="color:var(${color})">${title}</div><ul>${items.map((x) => `<li>${ic(icon, 16)}${x}</li>`).join('')}</ul></div>`;
     const sel = (id, val, opts, attr) => `<select id="${id}" ${attr}>${opts.map(([v, l]) => `<option value="${v}"${String(v) === String(val) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     const connText = c.checking ? 'проверяю…' : c.ok ? (c.email || 'подключён') : (c.error ? 'ошибка' : 'не подключён');
-    const upText = { dev: 'в режиме разработки', checking: 'проверяю…', latest: 'последняя версия', downloading: 'загружаю ' + (u.version || '') + ' · ' + (u.percent || 0) + '%', ready: 'готово ' + (u.version || '') + ' — перезапусти', error: 'не удалось проверить', idle: '—' }[u.state] || '—';
+    const upText = { dev: 'в режиме разработки', checking: 'проверяю…', latest: 'последняя версия', downloading: 'загружаю ' + (u.version || '') + ' · ' + (u.percent || 0) + '%', ready: 'готово ' + (u.version || '') + ' — перезапусти', error: u.phase === 'download' ? 'не скачалось' : 'не удалось проверить', idle: '—' }[u.state] || '—';
     return `<div class="set">
       <section class="card"><div class="h">${ic('sparkle', 18)}<span>Claude</span></div>
         <div class="field"><span class="l">${ic(c.ok ? 'check' : 'alert', 16)}Подключение</span><b class="val" title="${esc(connText)}">${esc(connText)}</b></div>
@@ -537,6 +554,7 @@
       </section>
       <section class="card"><div class="h">${ic('download', 18)}<span>Обновления</span></div>
         <div class="field"><span class="l">${ic('sparkle', 16)}Версия ${esc(S.version)}</span><b class="val">${esc(upText)}</b></div>
+        ${u.state === 'error' ? `<div class="uperr">${ic('alert', 14)}<span>${esc(u.error || 'причина не пришла')}. Повторю сама через 2 минуты.</span><button class="btn sm ghost" data-act="releases">${ic('download', 14)}Скачать вручную</button></div>` : ''}
         <div class="acts">${u.state === 'ready' ? `<button class="btn pri" data-act="upinstall">${ic('repeat', 16)}Перезапустить и обновить</button>` : `<button class="btn" data-act="upcheck">${ic('repeat', 16)}Проверить</button>`}</div>
         <div class="cap">ЖУРНАЛ</div><div class="log">${S.log.slice(0, 8).map((l) => `<div>${esc(l)}</div>`).join('') || '<div>пусто</div>'}</div>
       </section>
@@ -621,7 +639,7 @@
     U.linkOpen = false;
     renderComposer();
   }
-  const kindOf = (name) => (/\.(png|jpe?g|webp|gif|svg)$/i.test(name) ? 'photo' : /\.(zip|rar|7z|tar|gz)$/i.test(name) ? 'archive' : 'file');
+  const kindOf = (name) => (/\.(png|jpe?g|webp|avif|gif|svg)$/i.test(name) ? 'photo' : /\.(zip|rar|7z|tar|gz)$/i.test(name) ? 'archive' : 'file');
   async function send() {
     const text = U.draft.trim();
     if (!text && !U.atts.length) return;
@@ -724,6 +742,16 @@
       const r = await act('libDelete', { id });
       if (r.ok) toast('trash', 'Карточка удалена', 'rose');
     },
+    releases: () => act('releases'),
+    view: (el) => {
+      const group = el.closest('.thumbs');
+      const items = group ? [...group.querySelectorAll('[data-act="view"]')] : [el];
+      U.viewer = { items: items.map((b) => ({ src: b.dataset.src, p: b.dataset.p, name: b.dataset.name, size: b.dataset.size })), i: Math.max(0, items.indexOf(el)) };
+      paintViewer();
+    },
+    viewStep: (el) => { const V = U.viewer; if (!V) return; V.i = (V.i + (+el.dataset.d || 1) + V.items.length) % V.items.length; paintViewer(); },
+    viewClose: () => { U.viewer = null; paintViewer(); },
+    viewShow: () => { const it = U.viewer && U.viewer.items[U.viewer.i]; if (it && it.p) act('open', { kind: 'show', path: it.p }); },
     libDelCancel: () => { clearTimeout(U.delT); U.delArm = null; repaintView(); },
     libRestore: async (el) => {
       const r = await act('libRestore', { id: el.dataset.id });
@@ -745,6 +773,7 @@
     upcheck: () => API.updateCheck()
   };
   document.addEventListener('click', (e) => {
+    if (U.viewer && (e.target.id === 'viewer' || e.target.classList.contains('vimg'))) { U.viewer = null; paintViewer(); return; }
     const el = e.target.closest('[data-act]');
     if (!el || el.disabled) return;
     const f = H[el.dataset.act];
@@ -775,6 +804,10 @@
     if (U.taskDirty && !(tc && tc.contains(document.activeElement))) { U.taskDirty = false; U.sig.task = ''; renderLive(); }
   }, 50); });
   document.addEventListener('keydown', (e) => {
+    if (U.viewer) {
+      if (e.key === 'Escape') { e.preventDefault(); U.viewer = null; paintViewer(); return; }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); H.viewStep({ dataset: { d: e.key === 'ArrowRight' ? 1 : -1 } }); return; }
+    }
     if (e.target.id === 'linkIn' && e.key === 'Enter') { e.preventDefault(); addLink(); }
     if (e.target.id === 'keyIn' && e.key === 'Enter') { e.preventDefault(); H.keySave(); }
     if (e.target.id === 'sizeIn' && e.key === 'Enter') { e.preventDefault(); H.sizeAdd(); }

@@ -132,7 +132,7 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
 }
 
 const LIMITS = () => ({ week: { pct: Math.round((75 + spent / 40000) * 10) / 10, resetsAt: Date.now() + 2 * 86400000 }, session: { pct: 12, resetsAt: Date.now() + 3 * 3600000 }, at: Date.now() });
-async function check() { await sleep(300); return { ok: true, email: 'long.test.address09@gmail.com', plan: 'Claude Max', source: 'claude.ai', limits: LIMITS() }; }
+async function check() { await sleep(300); return { ok: true, email: 'long.test.address09@example.com', plan: 'Claude Max', source: 'claude.ai', limits: LIMITS() }; }
 async function limits() { await sleep(100); return LIMITS(); }
 function openLogin() { return true; }
 

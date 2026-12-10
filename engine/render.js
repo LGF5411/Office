@@ -190,6 +190,27 @@ const MEASURE_FN = String.raw`function (mode) {
 }`;
 const JS_LAYOUT = `(${MEASURE_FN})('layout')`;
 
+// Картинка любого формата, который понимает Chromium (avif, webp…) → PNG; длинная сторона не больше max
+function toPng(file, outFile, max = 2400) {
+  return serial(async () => {
+    const tmp = path.join(path.dirname(file), '.office-png-' + Date.now() + '.html');
+    fs.writeFileSync(tmp, `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:#fff}img{display:block;width:100vw;height:100vh;object-fit:contain}</style><img id="i" src="${encodeURIComponent(path.basename(file))}">`, 'utf8');
+    const win = makeWin(400, 400, session.fromPartition('office-render'));
+    try {
+      await Promise.race([win.loadFile(tmp), sleep(15000)]);
+      const [nw, nh] = await win.webContents.executeJavaScript(`new Promise((ok) => { const i = document.getElementById('i'); const f = () => ok([i.naturalWidth, i.naturalHeight]); if (i.complete && i.naturalWidth) f(); else { i.onload = f; i.onerror = () => ok([0, 0]); } })`);
+      if (!nw || !nh) throw new Error('Картинка не открылась: ' + path.basename(file));
+      const k = Math.min(1, max / Math.max(nw, nh)), w = Math.round(nw * k), h = Math.round(nh * k);
+      win.setContentSize(w, h);
+      await settle(win.webContents, 200);
+      const img = await grab(win, w, h);
+      if (!img || img.isEmpty()) throw new Error('Не получилось перевести ' + path.basename(file));
+      fs.writeFileSync(outFile, img.toPNG());
+      return outFile;
+    } finally { if (!win.isDestroyed()) win.destroy(); try { fs.unlinkSync(tmp); } catch (e) { /* уже нет */ } }
+  });
+}
+
 const JS_INFO = `(() => {
   const tally = new Map();
   const add = (c, w) => { if (!c || c === 'transparent' || /rgba\\([^)]*,\\s*0\\)$/.test(c)) return; tally.set(c, (tally.get(c) || 0) + w); };
@@ -334,4 +355,5 @@ function imageFit(file, max, dest) {
   return buf;
 }
 
-module.exports = { renderHtml, captureSite, auditSite, imageFit, sizeOf, toHex, palette };
+module.exports = {
+  toPng, renderHtml, captureSite, auditSite, imageFit, sizeOf, toHex, palette };
