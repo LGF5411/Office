@@ -49,6 +49,7 @@ function setConfig(p) {
   const pick = (v, list) => (list.includes(v) ? v : null);
   if (p.models) for (const r of ROLES) { const m = pick(p.models[r], Object.keys(claude.MODELS)); if (m) cfg.models[r] = m; }
   if (p.weeklyBudget != null) cfg.weeklyBudget = Math.max(100, Math.min(100000, Math.round(+p.weeklyBudget) || cfg.weeklyBudget));
+  if (p.planStop != null && [70, 80, 90, 95, 100].includes(+p.planStop)) cfg.planStop = +p.planStop;
   if (p.attempts != null) cfg.attempts = Math.max(1, Math.min(6, Math.round(+p.attempts) || cfg.attempts));
   if (p.night) {
     if (/^\d{2}:\d{2}$/.test(p.night.until || '')) cfg.night.until = p.night.until;
@@ -85,7 +86,7 @@ function openTarget(t = {}) {
 async function act(type, p) {
   switch (type) {
     case 'task': return office.addTask(p);
-    case 'decide': return office.decide(String(p.id), String(p.action), p.comment);
+    case 'decide': return office.decide(String(p.id), String(p.action), p.comment, { picks: Array.isArray(p.picks) ? p.picks.slice(0, 4) : [] });
     case 'stop': return office.stop(p.id);
     case 'resume': return office.resume(p.id);
     case 'remove': return office.remove(p.id);
@@ -95,8 +96,11 @@ async function act(type, p) {
     case 'key': office.store.setKey(String(p.value || '').trim()); return office.checkConn();
     case 'login': return claude.openLogin(office.cfg.workspace);
     case 'check': return office.checkConn();
+    case 'limits': return office.refreshLimits(true);
     case 'workspace': return changeWorkspace();
     case 'open': return openTarget(p);
+    case 'adapt': return office.addAdapt(String(p.taskId), String(p.master || ''), Array.isArray(p.sizes) ? p.sizes.slice(0, 12) : []);
+    case 'case': return office.addCase(String(p.taskId), ['en', 'ru', 'et'].includes(p.lang) ? p.lang : 'en');
     case 'libAdd': {
       const title = String(p.title || '').trim();
       if (!title) throw new Error('Нужно название');

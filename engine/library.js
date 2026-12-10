@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { slug, ensureDir } = require('./util');
 
-const SHELVES = ['canon', 'guides', 'lessons', 'recipes', 'refs', 'archive', 'notes'];
+const SHELVES = ['canon', 'guides', 'lessons', 'recipes', 'refs', 'concepts', 'archive', 'notes'];
 
 function parse(md) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(md);
@@ -52,6 +52,7 @@ class Library {
     this.root = root;
     SHELVES.forEach((s) => ensureDir(path.join(root, s)));
     ensureDir(path.join(root, 'guides', 'assets'));
+    ensureDir(path.join(root, 'concepts', 'assets'));
     this.cache = null;
   }
 

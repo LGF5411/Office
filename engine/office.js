@@ -7,8 +7,10 @@ const { pathToFileURL } = require('url');
 const { unzipSync } = require('fflate');
 const { slug, ensureDir, hhmm, stamp, uid, inside, copyInto } = require('./util');
 const P = require('./prompts');
+const casepage = require('./casepage');
 
 const IMG = /\.(png|jpe?g|webp|gif)$/i;
+const FRAMES = [0.3, 0.8, 1.4, 2.2]; // раскадровка «Творца», секунды
 const HARD = ['abort', 'auth', 'limit'];
 const short = (s, n = 40) => (String(s).length > n ? String(s).slice(0, n - 1) + '…' : String(s));
 const fileUrl = (p) => (p ? pathToFileURL(p).href : '');
@@ -92,8 +94,10 @@ class Office extends EventEmitter {
     this.pause = null;
     this.conn = { ok: false, checking: true, email: '', plan: '', source: '', error: '' };
     this.update = { state: 'idle' };
+    this.limits = null;
     this.open();
     this.nightTimer = setInterval(() => this.tickNight(), 60000);
+    this.limitsTimer = setInterval(() => this.refreshLimits(), 30 * 60000);
   }
 
   get S() { return this.store.state; }
@@ -147,21 +151,23 @@ class Office extends EventEmitter {
     }
     this.S.decisions = this.S.decisions.filter((x) => !(x.taskId === taskId && (!kinds || kinds.includes(x.kind))));
   }
-  thumbs(t) { return (t.renders || []).slice(0, 8).map((r) => ({ name: r.name, path: r.thumb, full: r.png, w: r.w, h: r.h })); }
+  thumbs(t) { return (t.renders || []).slice(0, 8).map((r) => ({ name: r.name, path: r.thumb, full: r.png, w: r.w, h: r.h, html: r.html || '', frames: (r.frames || []).map((f) => f.file) })); }
 
   snapshot() {
     const S = this.S, cfg = this.cfg;
-    const pubThumb = (x) => ({ name: x.name, w: x.w, h: x.h, url: fileUrl(x.path), full: x.full });
+    const pubThumb = (x) => ({ name: x.name, w: x.w, h: x.h, url: fileUrl(x.path), full: x.full, html: x.html || '', frames: (x.frames || []).map(fileUrl) });
     return {
       version: this.version,
       workspace: cfg.workspace,
-      conn: this.conn, pause: this.pause, update: this.update,
-      config: { models: cfg.models, weeklyBudget: cfg.weeklyBudget, attempts: cfg.attempts, night: cfg.night, hasKey: !!cfg.key },
+      conn: this.conn, pause: this.pause, update: this.update, limits: this.limits,
+      config: { models: cfg.models, weeklyBudget: cfg.weeklyBudget, planStop: cfg.planStop, attempts: cfg.attempts, night: cfg.night, hasKey: !!cfg.key },
       current: this.current,
       tasks: S.tasks.slice(-40).map((t) => ({
         id: t.id, kind: t.kind, title: t.title, status: t.status, stage: t.stage, attempt: t.attempt, created: t.created,
-        now: t.now || null, error: t.error || '', tokens: t.tokens || 0, dir: t.dir || '', chief: t.chiefUsed || 0,
-        renders: (t.renders || []).map((r) => ({ name: r.name, w: r.w, h: r.h, url: fileUrl(r.thumb), full: r.png })),
+        now: t.now || null, error: t.error || '', tokens: t.tokens || 0, dir: t.dir || '', chief: t.chiefUsed || 0, phase: t.phase || null,
+        pct: t.pct != null ? Math.round(t.pct * 10) / 10 : null, caseHtml: t.caseHtml || '', report: t.report || '', srcTitle: t.src ? t.src.title || '' : '',
+        concepts: t.concepts ? t.concepts.map((c) => ({ title: c.title, file: c.file })) : null,
+        renders: (t.renders || []).map((r) => ({ name: r.name, w: r.w, h: r.h, url: fileUrl(r.thumb), full: r.png, html: r.html || '', frames: (r.frames || []).map((f) => fileUrl(f.file)) })),
         review: t.reviews && t.reviews.length ? t.reviews[t.reviews.length - 1] : null
       })),
       decisions: S.decisions.map((d) => ({ ...d, thumbs: (d.thumbs || []).map(pubThumb) })),
@@ -169,6 +175,7 @@ class Office extends EventEmitter {
       stats: { ...S.stats, budget: cfg.weeklyBudget * 1000 },
       night: { ...S.night, until: cfg.night.until },
       agents: this.agents,
+      est: this.estimates(),
       log: S.log.slice(0, 30),
       access: S.access.slice(0, 12)
     };
@@ -178,10 +185,35 @@ class Office extends EventEmitter {
   async checkConn() {
     this.conn = { ...this.conn, checking: true, error: '' };
     this.changed();
-    try { this.conn = { ...(await this.claude.check(this.store.getKey())), checking: false }; } catch (e) { this.conn = { ok: false, checking: false, error: e.message }; }
+    try {
+      const r = await this.claude.check(this.store.getKey());
+      if (r.limits) { this.limits = r.limits; this.limitsAt = Date.now(); }
+      delete r.limits;
+      this.conn = { ...r, checking: false };
+    } catch (e) { this.conn = { ok: false, checking: false, error: e.message }; }
     this.changed();
     if (this.conn.ok) this.kick();
     return this.conn;
+  }
+
+  /* ---------- лимиты подписки ---------- */
+  async refreshLimits(force) {
+    if (!this.conn.ok || !this.claude.limits || this.limitsBusy) return;
+    if (!force && this.limitsAt && Date.now() - this.limitsAt < 3 * 60000) return;
+    this.limitsBusy = true;
+    try {
+      const l = await this.claude.limits(this.store.getKey());
+      if (l) { this.limits = l; this.limitsAt = Date.now(); this.changed(); this.kick(); }
+    } catch (e) { /* лимиты — не главное */ } finally { this.limitsBusy = false; }
+  }
+  onLimitEvent(info) {
+    const map = { seven_day: 'week', five_hour: 'session' };
+    const key = map[info.rateLimitType];
+    if (!key || info.utilization == null) return;
+    const pct = Math.round((info.utilization <= 1 ? info.utilization * 100 : info.utilization) * 10) / 10;
+    const resetsAt = info.resetsAt ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : null;
+    this.limits = { ...(this.limits || {}), [key]: { pct, resetsAt: resetsAt || (this.limits && this.limits[key] && this.limits[key].resetsAt) || null }, at: Date.now() };
+    this.changed();
   }
 
   /* ---------- агент ---------- */
@@ -195,7 +227,7 @@ class Office extends EventEmitter {
     try {
       const r = await this.claude.run({
         ...opts, model, key: this.store.getKey(), signal: ac.signal,
-        onEvent: (e) => { if (e.kind === 'tool') this.setNow(role, t, e.text); }
+        onEvent: (e) => { if (e.kind === 'tool') this.setNow(role, t, e.text); else if (e.kind === 'limit') this.onLimitEvent(e.info); }
       });
       this.account(t, r);
       return r;
@@ -223,6 +255,12 @@ class Office extends EventEmitter {
     if (!this.conn.ok) return { reason: 'auth' };
     this.store.weekRoll();
     if (this.S.stats.tokens >= this.cfg.weeklyBudget * 1000) return { reason: 'budget' };
+    const wk = this.limits && this.limits.week;
+    if (wk && wk.pct >= (this.cfg.planStop || 100) && (!wk.resetsAt || Date.now() < wk.resetsAt)) {
+      clearTimeout(this.planT);
+      if (wk.resetsAt) this.planT = setTimeout(() => this.refreshLimits(true), Math.min(2 ** 31 - 1, Math.max(60000, wk.resetsAt - Date.now() + 60000)));
+      return { reason: 'plan', until: wk.resetsAt };
+    }
     if (this.pause && this.pause.reason === 'limit' && Date.now() < this.pause.until) return this.pause;
     if (this.S.night.on && this.S.night.done >= this.cfg.night.tasks) return { reason: 'night' };
     return null;
@@ -248,10 +286,14 @@ class Office extends EventEmitter {
     this.current = t.id;
     t.status = 'working';
     t.error = '';
+    const step = this.stepOf(t), tok0 = t.tokens || 0, pct0 = this.weekPct();
     this.changed();
     try {
       if (t.kind === 'guide') await this.curate(t);
-      else await this.designFlow(t);
+      else if (t.kind === 'creator') await this.creatorFlow(t);
+      else if (t.kind === 'review') await this.reviewFlow(t);
+      else if (t.kind === 'case') await this.caseFlow(t);
+      else await this.designFlow(t); // design и adapt
     } catch (e) {
       this.onTaskError(t, e);
     } finally {
@@ -259,6 +301,7 @@ class Office extends EventEmitter {
       t.now = null;
       t.stopReq = false;
       this.changed();
+      this.recordCost(t, step, tok0, pct0).catch(() => {});
     }
   }
 
@@ -294,17 +337,18 @@ class Office extends EventEmitter {
     }
     for (const u of text.match(/https?:\/\/[^\s<>"')]+/g) || []) if (!atts.some((a) => a.url === u)) atts.push({ kind: 'link', url: u, name: hostOf(u) });
     if (!text && !atts.length) throw new Error('Опиши задачу или прикрепи файлы');
-    const kind = mode === 'guide' ? 'guide' : 'design';
+    const kind = mode === 'guide' ? 'guide' : mode === 'creator' ? 'creator' : mode === 'review' ? 'review' : 'design';
+    if (kind === 'review' && !atts.some((a) => a.kind === 'link' || IMG.test(a.path || ''))) throw new Error('Для разбора дай ссылку на сайт или картинки макета (PNG, JPG)');
     const firstLine = text.replace(/https?:\/\/\S+/g, '').split('\n').map((s) => s.trim()).find(Boolean) || '';
     const link = atts.find((a) => a.kind === 'link');
-    const title = (firstLine || (kind === 'guide' ? 'Гайд: ' + (link ? link.name : 'фото') : 'Новая задача')).slice(0, 70);
+    const title = (firstLine || (kind === 'guide' ? 'Гайд: ' + (link ? link.name : 'фото') : kind === 'review' ? (link ? link.name : 'макет') : 'Новая задача')).slice(0, 70);
     const t = {
       id: uid('t'), kind, title, text, created: Date.now(), queuedAt: Date.now(), status: 'queued', stage: 0, attempt: 1,
       attachments: atts, picks: picks.filter((p) => typeof p === 'string').slice(0, 10), feedback: [], reviews: [], renders: [], tokens: 0, cost: 0
     };
     this.S.tasks.push(t);
     if (this.S.tasks.length > 200) this.S.tasks.splice(0, this.S.tasks.length - 200);
-    this.log((kind === 'guide' ? 'Куратору: ' : 'Новая задача: ') + title);
+    this.log(({ guide: 'Куратору: ', creator: 'Творцу: ', review: 'На разбор: ' }[kind] || 'Новая задача: ') + title);
     this.changed();
     this.kick();
     return t.id;
@@ -321,7 +365,7 @@ class Office extends EventEmitter {
   stop(id) {
     const t = this.task(id);
     if (!t) return;
-    if (t.status === 'working') { t.stopReq = true; this.abortTask(id); } else if (['queued', 'waiting', 'approval'].includes(t.status)) {
+    if (t.status === 'working') { t.stopReq = true; this.abortTask(id); } else if (['queued', 'waiting', 'approval', 'choose'].includes(t.status)) {
       t.status = 'stopped';
       this.dropDecisions(id);
     }
@@ -339,8 +383,8 @@ class Office extends EventEmitter {
     this.changed();
   }
   sos(id) {
-    const t = this.task(id || this.current) || [...this.S.tasks].reverse().find((x) => x.kind === 'design' && ['waiting', 'approval'].includes(x.status));
-    if (!t || t.kind !== 'design') throw new Error('Сейчас нет задачи, которую можно отдать главному');
+    const t = this.task(id || this.current) || [...this.S.tasks].reverse().find((x) => (x.kind === 'design' || x.kind === 'adapt' || x.phase === 'build') && ['waiting', 'approval'].includes(x.status));
+    if (!t || !(t.kind === 'design' || t.kind === 'adapt' || (t.kind === 'creator' && t.phase === 'build'))) throw new Error('Сейчас нет задачи, которую можно отдать главному');
     if (this.S.night.on && this.S.night.chief >= this.cfg.night.chief) throw new Error('Ночной лимит главного исчерпан');
     t.sos = true;
     if (t.status === 'working') this.abortTask(t.id, ['designer', 'critic']);
@@ -351,7 +395,7 @@ class Office extends EventEmitter {
 
   /* ---------- дизайн ---------- */
   async designFlow(t) {
-    if (!t.prepared) { t.stage = 0; await this.prepare(t); t.prepared = true; }
+    if (!t.prepared) { t.stage = 0; await (t.kind === 'adapt' ? this.prepareAdapt(t) : this.prepare(t)); t.prepared = true; }
     for (;;) {
       if (t.sos) {
         t.sos = false;
@@ -436,8 +480,9 @@ class Office extends EventEmitter {
           const f = path.join(t.dir, 'out', path.basename(String(file)));
           if (!fs.existsSync(f)) return text('Нет файла out/' + path.basename(String(file)));
           try {
-            const r = await this.render.renderHtml(f, path.join(t.dir, 'renders'));
-            return { content: [{ type: 'text', text: `Снимок renders/${path.basename(r.png)} (${r.w}×${r.h})` }, { type: 'image', data: fs.readFileSync(r.view).toString('base64'), mimeType: 'image/jpeg' }] };
+            const r = await this.render.renderHtml(f, path.join(t.dir, 'renders'), this.framesOpt(t));
+            const story = r.frames && r.frames.length ? `; раскадровка: ${r.frames.map((x) => 'renders/' + path.basename(x.file)).join(', ')}` : (t.kind === 'creator' ? '; анимаций не найдено — в режиме «Творец» движение обязательно' : '');
+            return { content: [{ type: 'text', text: `Финальный кадр renders/${path.basename(r.png)} (${r.w}×${r.h})${story}` }, { type: 'image', data: fs.readFileSync(r.view).toString('base64'), mimeType: 'image/jpeg' }] };
           } catch (e) { return text('Не получилось снять: ' + e.message); }
         }],
       ['library_search', 'Найти в библиотеке офиса гайды, уроки, рецепты и референсы по словам. Используй, когда нет идей или нужен пример.',
@@ -475,14 +520,16 @@ class Office extends EventEmitter {
   async designer(t) {
     const last = t.reviews[t.reviews.length - 1];
     const fresh = !last && !t.feedback.length;
-    const parts = [fresh ? 'Новая задача. Прочитай brief.md и сделай макеты в out/.' : `Попытка ${t.attempt}. Исправь макеты в out/ — не переделывай с нуля без нужды.`];
+    const cr = t.kind === 'creator', ad = t.kind === 'adapt';
+    const files = cr ? (t.concepts || []).map((c) => `out/${c.file}.html («${c.title}»)`).join(', ') : '';
+    const parts = [fresh && ad ? `Новая задача: адаптация. Прочитай brief.md, посмотри мастер inputs/master/${t.src.name}.png и сделай файлы: ${t.sizes.map(([w, h]) => `out/${t.src.base}-${w}x${h}.html`).join(', ')}.` : fresh ? (cr ? `Новая задача в режиме «Творец». Прочитай brief.md и concepts.md и сделай по файлу на каждый концепт: ${files}.` : 'Новая задача. Прочитай brief.md и сделай макеты в out/.') : `Попытка ${t.attempt}. Исправь макеты в out/ — не переделывай с нуля без нужды.` + (cr ? ' Концепты — в concepts.md.' : '')];
     if (last && !last.pass) parts.push(`Замечания критика (${last.score}/10): ${last.summary}\n` + (last.issues || []).map((i) => `- ${i.file}: ${i.problem} → ${i.fix}`).join('\n'));
     if (t.feedback.length) parts.push('Андрий сказал: «' + t.feedback[t.feedback.length - 1] + '»');
     const r = await this.agent('designer', t, {
-      system: P.designer(this.library.canonText()), prompt: parts.join('\n\n'), cwd: t.dir,
+      system: P.designer(this.library.canonText()) + (cr ? P.creatorBuild : ad ? P.adaptBuild(t.src.motion) : ''), prompt: parts.join('\n\n'), cwd: t.dir,
       read: [this.library.root], write: [path.join(t.dir, 'out')],
       tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep'], mcp: await this.tools(t),
-      maxTurns: 45, maxUsd: 5, status: fresh ? 'читает бриф' : 'исправляет'
+      maxTurns: cr ? 70 : ad ? 30 + 6 * t.sizes.length : 45, maxUsd: cr ? 8 : ad ? 2 + t.sizes.length : 5, status: fresh ? 'читает бриф' : 'исправляет'
     });
     t.designNote = String(r.text || '').slice(0, 1200);
   }
@@ -494,7 +541,7 @@ class Office extends EventEmitter {
     this.setNow('designer', t, 'снимает макеты');
     const renders = [];
     for (const n of names) {
-      try { renders.push({ name: n.replace(/\.html?$/i, ''), ...(await this.render.renderHtml(path.join(out, n), path.join(t.dir, 'renders'))) }); } catch (e) { this.log('Не снялся макет ' + n + ': ' + e.message); }
+      try { renders.push({ name: n.replace(/\.html?$/i, ''), ...(await this.render.renderHtml(path.join(out, n), path.join(t.dir, 'renders'), this.framesOpt(t))) }); } catch (e) { this.log('Не снялся макет ' + n + ': ' + e.message); }
     }
     t.renders = renders;
     this.setNow('designer', t, null);
@@ -503,12 +550,16 @@ class Office extends EventEmitter {
   async critic(t) {
     const files = t.renders || [];
     if (!files.length) return { pass: false, score: 0, summary: 'В out/ нет ни одного макета — дизайнер ничего не сохранил.', issues: [{ file: 'out/', problem: 'нет макетов', fix: 'Сохрани макеты как out/<имя>.html с meta office-size' }] };
-    const images = files.slice(0, 6).map((r) => ({ type: 'image/jpeg', data: fs.readFileSync(r.view).toString('base64') }));
+    if (t.kind === 'creator') return this.creatorCritic(t, files);
+    const ad = t.kind === 'adapt';
+    const master = ad && t.src.png && fs.existsSync(t.src.png) ? this.render.imageFit(t.src.png, 1568) : null;
+    const images = [...(master ? [{ type: 'image/jpeg', data: master.toString('base64') }] : []), ...files.slice(0, ad ? 10 : 6).map((r) => ({ type: 'image/jpeg', data: fs.readFileSync(r.view).toString('base64') }))];
     const lessons = this.library.search(t.text, 6, ['lessons']).map((c) => `• ${c.title}: ${c.body.slice(0, 200)}`).join('\n');
     const prompt = [
       'Задача: ' + (t.text || t.title),
       t.feedback.length ? 'Андрий просил: ' + t.feedback.join(' / ') : '',
-      'Макеты по порядку картинок: ' + files.slice(0, 6).map((r, i) => `${i + 1}) ${r.name} ${r.w}×${r.h}`).join('; '),
+      master ? 'Первая картинка — мастер-макет, дальше — адаптации. Проверь: сохранены ли стиль, тексты и иерархия мастера; перекомпоновано ли под формат, а не растянуто; читаемость и поля в каждом размере.' : '',
+      'Макеты по порядку картинок: ' + files.slice(0, ad ? 10 : 6).map((r, i) => `${i + 1}) ${r.name} ${r.w}×${r.h}`).join('; '),
       'Канон:\n' + this.library.canonText(2000),
       lessons ? 'Уроки:\n' + lessons : ''
     ].filter(Boolean).join('\n\n');
@@ -535,7 +586,7 @@ class Office extends EventEmitter {
     let r;
     try {
       r = await this.agent('chief', t, {
-        system: P.chief(this.library.canonText()),
+        system: P.chief(this.library.canonText()) + (t.kind === 'creator' ? P.creatorBuild + '\nКонцепты — в concepts.md.' : ''),
         prompt: [`Почему позвали: ${reason}.`, history ? 'История проверок:\n' + history : '', last && last.issues && last.issues.length ? 'Последние замечания:\n' + last.issues.map((i) => `- ${i.file}: ${i.problem} → ${i.fix}`).join('\n') : '', t.feedback.length ? 'Андрий сказал: «' + t.feedback.join(' / ') + '»' : ''].filter(Boolean).join('\n\n'),
         cwd: t.dir, read: [this.library.root], write: [path.join(t.dir, 'out')],
         tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep'], mcp: await this.tools(t), maxTurns: 50, maxUsd: 8, status: 'разбирает дело'
@@ -583,7 +634,16 @@ class Office extends EventEmitter {
     t.stage = 4;
     this.changed();
     const res = ensureDir(path.join(t.dir, 'result'));
-    for (const r of t.renders || []) { try { fs.copyFileSync(r.png, path.join(res, path.basename(r.png))); } catch (e) { /* файл мог пропасть */ } }
+    for (const r of t.renders || []) {
+      try {
+        fs.copyFileSync(r.png, path.join(res, path.basename(r.png)));
+        if (t.kind === 'creator' || (r.frames && r.frames.length)) {
+          if (r.html) fs.copyFileSync(r.html, path.join(res, path.basename(r.html)));
+          for (const f of r.frames || []) fs.copyFileSync(f.file, path.join(res, path.basename(f.file)));
+        }
+      } catch (e) { /* файл мог пропасть */ }
+    }
+    if (t.kind === 'creator') this.saveConcepts(t);
     t.status = 'done';
     t.doneAt = Date.now();
     this.S.stats.done++;
@@ -628,6 +688,383 @@ class Office extends EventEmitter {
         if (list.length) this.toast('bulb', 'Библиотекарь предлагает ' + list.length + ' ' + plural(list.length, 'урок', 'урока', 'уроков'), 'peach');
       })
       .catch((e) => this.log('Библиотекарь не смог: ' + e.message));
+  }
+
+  /* ---------- расход и оценка ---------- */
+  stepOf(t) { return t.kind === 'creator' ? (t.concepts && t.concepts.length ? 'build' : 'ideas') : t.kind; }
+  unitsOf(t, step) { return step === 'build' ? (t.concepts || []).length || 1 : step === 'adapt' ? (t.sizes || []).length || 1 : 1; }
+  weekPct() { const w = this.limits && this.limits.week; return w && w.pct != null ? w.pct : null; }
+  framesOpt(t) { return t.kind === 'creator' || (t.kind === 'adapt' && t.src && t.src.motion) ? { frames: FRAMES } : {}; }
+
+  async recordCost(t, step, tok0, pct0) {
+    const tok = (t.tokens || 0) - tok0;
+    if (tok < 800) return;
+    let dPct = null;
+    if (pct0 != null && this.conn.ok) {
+      const at0 = Date.now();
+      for (let i = 0; i < 20 && this.limitsBusy; i++) await new Promise((r) => setTimeout(r, 500));
+      await this.refreshLimits(true);
+      const p1 = this.weekPct();
+      // свежий замер и неделя не сбросилась между замерами — иначе пропускаем
+      if (this.limitsAt >= at0 && p1 != null && p1 >= pct0) dPct = p1 - pct0;
+    }
+    const units = this.unitsOf(t, step);
+    this.S.costs = [{ step, tok: Math.round(tok / units), pct: dPct == null ? null : dPct / units, at: Date.now() }, ...(this.S.costs || [])].slice(0, 80);
+    if (dPct != null) t.pct = (t.pct || 0) + dPct;
+    this.changed();
+  }
+
+  estimates() {
+    const DEF = { design: 150000, ideas: 40000, build: 140000, guide: 30000, review: 70000, adapt: 45000, case: 35000 };
+    const med = (a) => { if (!a.length) return null; const x = [...a].sort((p, q) => p - q); return x[Math.floor(x.length / 2)]; };
+    const costs = this.S.costs || [];
+    const tok = {};
+    for (const k of Object.keys(DEF)) tok[k] = med(costs.filter((c) => c.step === k).slice(0, 8).map((c) => c.tok)) || DEF[k];
+    // % недели на токен: сумма по последним замерам — так целые проценты не обнуляют оценку
+    const m = costs.filter((c) => c.pct != null && c.tok > 5000).slice(0, 24);
+    const sumTok = m.reduce((a, c) => a + c.tok * 1, 0), sumPct = m.reduce((a, c) => a + c.pct, 0);
+    return { tok, ratio: m.length >= 3 && sumPct >= 2 ? sumPct / sumTok : null, n: costs.length }; // от 2% в сумме — целые проценты уже не врут
+  }
+
+  newTask(kind, title, text) {
+    return { id: uid('t'), kind, title: String(title).slice(0, 70), text, created: Date.now(), queuedAt: Date.now(), status: 'queued', stage: 0, attempt: 1, attachments: [], picks: [], feedback: [], reviews: [], renders: [], tokens: 0, cost: 0 };
+  }
+  pushTask(t) {
+    this.S.tasks.push(t);
+    if (this.S.tasks.length > 200) this.S.tasks.splice(0, this.S.tasks.length - 200);
+    this.log(t.title);
+    this.changed();
+    this.kick();
+    return t.id;
+  }
+
+  /* ---------- набор размеров ---------- */
+  addAdapt(srcId, master, sizes) {
+    const src = this.task(srcId);
+    if (!src || src.status !== 'done' || !(src.renders || []).length) throw new Error('Набор размеров делается из сданной работы');
+    const r = src.renders.find((x) => x.name === master) || src.renders[0];
+    const list = [];
+    for (const z of sizes) {
+      const w = Math.round(+(z && z[0])), h = Math.round(+(z && z[1]));
+      if (w >= 50 && h >= 50 && w <= 6000 && h <= 6000 && !(w === r.w && h === r.h) && !list.some((x) => x[0] === w && x[1] === h)) list.push([w, h]);
+    }
+    if (!list.length) throw new Error('Выбери хотя бы один новый размер');
+    const t = this.newTask('adapt', 'Размеры: ' + short(src.title, 50), `Адаптация «${r.name}» (${r.w}×${r.h}) под ${list.slice(0, 12).map((x) => x.join('×')).join(', ')}`);
+    const base = r.name.replace(/[-_ ]?\d{2,5}[x×]\d{2,5}$/i, '') || 'maket';
+    t.src = { id: src.id, title: src.title, dir: src.dir, name: r.name, base, html: r.html, png: r.png, w: r.w, h: r.h, motion: !!(r.frames && r.frames.length) };
+    t.sizes = list.slice(0, 12);
+    return this.pushTask(t);
+  }
+
+  async prepareAdapt(t) {
+    let dir = path.join(this.cfg.workspace, 'tasks', stamp() + '-razmery-' + slug(t.src.title)), i = 2;
+    while (fs.existsSync(dir)) dir = path.join(this.cfg.workspace, 'tasks', stamp() + '-razmery-' + slug(t.src.title) + '-' + (i++));
+    t.dir = dir;
+    ensureDir(path.join(dir, 'out'));
+    ensureDir(path.join(dir, 'renders'));
+    const inputs = ensureDir(path.join(dir, 'inputs'));
+    this.setNow('designer', t, 'берёт мастер-макет');
+    const srcIn = path.join(t.src.dir, 'inputs'), srcOut = path.join(t.src.dir, 'out');
+    if (fs.existsSync(srcIn)) copyTree(srcIn, inputs);
+    const m = ensureDir(path.join(inputs, 'master'));
+    if (fs.existsSync(srcOut)) copyTree(srcOut, m);
+    if (t.src.png && fs.existsSync(t.src.png)) fs.copyFileSync(t.src.png, path.join(m, t.src.name + '.png'));
+    fs.writeFileSync(path.join(dir, 'brief.md'), [
+      '# Адаптация мастер-макета',
+      `Мастер: inputs/master/${t.src.name}.html (снимок inputs/master/${t.src.name}.png, ${t.src.w}×${t.src.h}). Исходная задача: «${t.src.title}».`, '',
+      '## Нужные размеры', ...t.sizes.map(([w, h]) => `- ${w}×${h} → out/${t.src.base}-${w}x${h}.html`), '',
+      t.src.motion ? 'У мастера есть анимация — сохрани её характер в каждом размере.' : ''
+    ].join('\n'), 'utf8');
+  }
+
+  /* ---------- разбор сайта или макета ---------- */
+  auditFacts(d, ph) {
+    const f = [];
+    const yes = (b) => (b ? 'да' : 'нет');
+    if (d && d.title !== undefined) {
+      f.push(['ПК: CSS-анимаций найдено', String(d.anims || 0) + (d.anims ? '' : ' (или они на JS)')]);
+      f.push(['prefers-reduced-motion гасит анимации', yes(d.reducedMotionOff)]);
+      f.push(['ПК: самый мелкий текст', (d.minFont || 0) + ' px']);
+      f.push(['Разных размеров шрифта', String(d.fontSizes || 0)]);
+      f.push(['Шрифты', (d.fonts || []).join(', ') || '—']);
+      f.push(['H1 на странице', String(d.h1 || 0)]);
+      f.push(['Картинки без alt', `${d.imgNoAlt || 0} из ${d.images || 0}`]);
+      f.push(['Загрузка', `${d.loadMs || 0} мс · ${d.requests || 0} запросов · ${d.kb || 0} КБ`]);
+      f.push(['Язык страницы', d.lang || 'не указан']);
+      f.push(['Описание для поиска', d.desc ? 'есть' : 'нет']);
+    }
+    if (ph && ph.title !== undefined) {
+      f.push(['Телефон: прокрутка вбок', yes(ph.overflowX)]);
+      f.push(['Телефон: кнопок и ссылок меньше 40 px', String(ph.smallTargets || 0)]);
+      f.push(['Телефон: полей с шрифтом меньше 16 px', String(ph.smallInputs || 0)]);
+      f.push(['Телефон: самый мелкий текст', (ph.minFont || 0) + ' px']);
+      f.push(['Телефон: CSS-анимаций найдено', String(ph.anims || 0)]);
+    }
+    return f;
+  }
+
+  async reviewFlow(t) {
+    if (!t.dir) t.dir = ensureDir(path.join(this.cfg.workspace, 'tasks', stamp() + '-razbor-' + slug(t.title)));
+    t.stage = 0;
+    const sources = [];
+    for (const a of t.attachments.filter((x) => x.kind === 'link').slice(0, 2)) {
+      this.setNow('reviewer', t, 'снимает ' + a.name + ' на ПК и телефоне');
+      try { sources.push({ kind: 'site', ...(await this.render.auditSite(a.url, path.join(t.dir, 'shots'), slug(a.name))) }); } catch (e) { this.log('Сайт не открылся: ' + a.url); }
+    }
+    for (const a of t.attachments.filter((x) => x.kind !== 'link' && IMG.test(x.path)).slice(0, 8)) {
+      const dest = copyInto(a.path, ensureDir(path.join(t.dir, 'inputs')));
+      if (this.render.imageFit(dest, 1568, dest + '.view.jpg')) {
+        const th = this.render.imageFit(dest, 480, dest + '.thumb.jpg');
+        sources.push({ kind: 'image', name: path.basename(dest), file: dest, view: dest + '.view.jpg', thumb: th ? dest + '.thumb.jpg' : dest + '.view.jpg' });
+      }
+    }
+    if (!sources.length) throw new Error('Для разбора нужна ссылка на сайт или картинки макета (PNG или JPG)');
+    t.stage = 1;
+    const read = (f) => fs.readFileSync(f).toString('base64');
+    const images = [], lines = [], thumbs = [];
+    let facts = [];
+    for (const src of sources) {
+      if (src.kind === 'site') {
+        const d = src.desktop || {}, ph = src.phone || {};
+        const f = this.auditFacts(d, ph);
+        facts = facts.concat(f);
+        lines.push(`Сайт ${src.url} «${d.title || ''}». Снимки: ПК 1920 — ${(d.shots || []).length} экрана, телефон 390 — ${(ph.shots || []).length}.`);
+        lines.push('Автопроверки:\n' + f.map(([k, v]) => `- ${k}: ${v}`).join('\n'));
+        if ((d.ctas || []).length) lines.push('Кнопки и ссылки на первом экране: ' + d.ctas.join(' · '));
+        (d.shots || []).forEach((x, i) => { images.push({ type: 'image/jpeg', data: read(x.view) }); thumbs.push({ name: 'ПК ' + (i + 1), path: x.thumb, full: x.png, w: x.w, h: x.h }); });
+        (ph.shots || []).forEach((x, i) => { images.push({ type: 'image/jpeg', data: read(x.view) }); thumbs.push({ name: 'Телефон ' + (i + 1), path: x.thumb, full: x.png, w: x.w, h: x.h }); });
+      } else {
+        lines.push(`Макет ${src.name}.`);
+        images.push({ type: 'image/jpeg', data: read(src.view) });
+        thumbs.push({ name: src.name, path: src.thumb, full: src.file, w: 0, h: 0 });
+      }
+    }
+    const prompt = [`Андрий просит разобрать: ${t.text.replace(/https?:\/\/\S+/g, '').trim() || 'дизайн и UX'}`, lines.join('\n'), 'Картинки по порядку: снимки ПК, потом телефона, потом макеты.'].join('\n\n');
+    const r = await this.agent('reviewer', t, { system: P.reviewer(this.library.canonText()), prompt, images: images.slice(0, 14), cwd: t.dir, tools: [], schema: P.REVIEW_SCHEMA, maxTurns: 4, maxUsd: 4, status: 'разбирает дизайн и UX' });
+    const v = r.structured || parseJson(r.text) || {};
+    const txt = (x, n) => String(x == null ? '' : x).slice(0, n);
+    const arr = (x) => (Array.isArray(x) ? x : []);
+    const AREAS = ['UX', 'визуал', 'типографика', 'адаптив', 'анимации', 'текст', 'доступность', 'скорость'], SEV = ['критично', 'важно', 'мелочь'];
+    const rv = {
+      score: clamp(Math.round(+v.score || 0), 0, 10), summary: txt(v.summary, 600),
+      strengths: arr(v.strengths).slice(0, 5).map((x) => txt(x, 240)),
+      issues: arr(v.issues).slice(0, 14).map((i) => ({ area: AREAS.includes(i.area) ? i.area : 'визуал', severity: SEV.includes(i.severity) ? i.severity : 'важно', where: txt(i.where, 120), problem: txt(i.problem, 400), fix: txt(i.fix, 400), principle: txt(i.principle, 200) }))
+        .sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity)),
+      top: arr(v.top).slice(0, 3).map((x) => txt(x, 240)),
+      lessons: arr(v.lessons).slice(0, 3).map((l) => ({ title: txt(l && l.title, 90), text: txt(l && l.text, 400) })).filter((l) => l.title),
+      facts
+    };
+    const md = [`# Разбор: ${t.title}`, `Оценка: ${rv.score}/10`, '', rv.summary, '',
+      '## Сильные стороны', ...rv.strengths.map((x) => '- ' + x), '',
+      '## Главное исправить', ...rv.top.map((x, i) => `${i + 1}. ${x}`), '',
+      '## Проблемы', ...rv.issues.map((i) => `- **${i.severity}** · ${i.area} · ${i.where}: ${i.problem} → ${i.fix}${i.principle ? ` _(${i.principle})_` : ''}`), '',
+      facts.length ? '## Автопроверки\n' + facts.map(([k, val]) => `- ${k}: ${val}`).join('\n') : ''].join('\n');
+    t.report = path.join(t.dir, 'report.md');
+    fs.writeFileSync(t.report, md, 'utf8');
+    t.stage = 2;
+    t.status = 'approval';
+    this.addDecision({ kind: 'review', taskId: t.id, title: 'Разбор: ' + short(t.title), text: '', thumbs: thumbs.slice(0, 10), data: rv });
+    this.toast('eye', 'Разбор готов', 'sky');
+  }
+
+  /* ---------- кейс для портфолио ---------- */
+  addCase(srcId, lang) {
+    const src = this.task(srcId);
+    if (!src || src.status !== 'done' || !['design', 'creator', 'adapt'].includes(src.kind) || !(src.renders || []).length) throw new Error('Кейс собирается из сданной работы с макетами');
+    const t = this.newTask('case', 'Кейс: ' + short(src.title, 50), 'Кейс для портфолио из задачи «' + src.title + '»');
+    t.lang = lang;
+    t.src = { id: src.id, title: src.title };
+    t.srcData = {
+      title: src.title, text: src.text, kind: src.kind, ideas: src.ideas || null, cliches: src.cliches || null,
+      concepts: (src.concepts || []).map((c) => ({ title: c.title, file: c.file })),
+      reviews: (src.reviews || []).map((x) => ({ attempt: x.attempt, score: x.score, summary: x.summary, by: x.by || '' })),
+      chiefNote: src.chiefNote || '', feedback: src.feedback || [], designNote: src.designNote || '', doneAt: src.doneAt,
+      renders: (src.renders || []).map((x) => ({ name: x.name, view: x.view, w: x.w, h: x.h, frames: (x.frames || []).map((f) => f.file) }))
+    };
+    return this.pushTask(t);
+  }
+
+  async caseFlow(t) {
+    const d = t.srcData;
+    if (!t.dir) t.dir = ensureDir(path.join(this.cfg.workspace, 'tasks', stamp() + '-keys-' + slug(d.title)));
+    const site = ensureDir(path.join(t.dir, 'case')), img = ensureDir(path.join(site, 'img'));
+    t.stage = 0;
+    this.setNow('writer', t, 'собирает материалы');
+    const results = [];
+    for (const r of d.renders.slice(0, 6)) {
+      try {
+        const name = slug(r.name) || 'maket';
+        fs.copyFileSync(r.view, path.join(img, name + '.jpg'));
+        const frames = (r.frames || []).slice(0, 4).map((f, i) => { const fn = `${name}-f${i + 1}.jpg`; fs.copyFileSync(f, path.join(img, fn)); return 'img/' + fn; });
+        results.push({ name: r.name, img: 'img/' + name + '.jpg', w: r.w, h: r.h, frames });
+      } catch (e) { /* файл мог пропасть */ }
+    }
+    if (!results.length) throw new Error('Не нашёл макетов исходной задачи — папку могли удалить');
+    t.stage = 1;
+    const chosen = new Set((d.concepts || []).map((c) => c.title));
+    const prompt = [
+      'Задача: ' + (d.text || d.title),
+      d.ideas ? 'Идеи Творца:\n' + d.ideas.map((x) => `- «${x.title}»${chosen.has(x.title) ? ' (выбрано)' : ''}: ${x.idea} Новизна ${x.novelty}/10.`).join('\n') : '',
+      d.cliches && d.cliches.length ? 'Клише, от которых отказались: ' + d.cliches.join('; ') : '',
+      d.reviews.length ? 'Проверки критика:\n' + d.reviews.map((x) => `- попытка ${x.attempt}${x.by ? ' (' + x.by + ')' : ''}: ${x.score}/10 — ${x.summary}`).join('\n') : '',
+      d.feedback.length ? 'Отзывы Андрия: ' + d.feedback.join(' / ') : '',
+      d.chiefNote ? 'Главный: ' + d.chiefNote.slice(0, 600) : '',
+      d.designNote ? 'Дизайнер: ' + d.designNote.slice(0, 400) : '',
+      'Итоговые макеты: ' + results.map((r) => `${r.name} ${r.w}×${r.h}${r.frames.length ? ' с анимацией' : ''}`).join('; ')
+    ].filter(Boolean).join('\n\n');
+    const images = results.slice(0, 3).map((r) => ({ type: 'image/jpeg', data: fs.readFileSync(path.join(site, r.img)).toString('base64') }));
+    const r = await this.agent('writer', t, { system: P.caseWriter(t.lang), prompt, images, cwd: t.dir, tools: [], schema: P.CASE_SCHEMA, maxTurns: 4, maxUsd: 2, status: 'пишет кейс' });
+    const v = r.structured || parseJson(r.text) || {};
+    const txt = (x, n) => String(x == null ? '' : x).slice(0, n);
+    const arr = (x) => (Array.isArray(x) ? x : []);
+    const data = {
+      title: txt(v.title || d.title, 120), subtitle: txt(v.subtitle, 300), role: txt(v.role, 160), problem: txt(v.problem, 1500), approach: txt(v.approach, 1500), result: txt(v.result, 1500),
+      process: arr(v.process).slice(0, 6).map((x) => ({ title: txt(x && x.title, 120), text: txt(x && x.text, 600) })),
+      decisions: arr(v.decisions).slice(0, 5).map((x) => txt(x, 300)), learned: arr(v.learned).slice(0, 4).map((x) => txt(x, 300))
+    };
+    const ideas = d.ideas ? d.ideas.map((x) => ({ title: x.title, idea: x.idea, palette: x.palette, chosen: chosen.has(x.title) })) : [];
+    const pick = ideas.find((x) => x.chosen && x.palette && x.palette.length);
+    t.stage = 2;
+    fs.writeFileSync(path.join(site, 'index.html'), casepage.build({ lang: t.lang, data, results, ideas, cliches: d.cliches || [], year: new Date(d.doneAt || Date.now()).getFullYear(), accent: pick ? pick.palette[0].hex : '#6A5AE0' }), 'utf8');
+    t.caseHtml = path.join(site, 'index.html');
+    t.status = 'done';
+    t.doneAt = Date.now();
+    this.log('Кейс готов: ' + d.title);
+    this.toast('notebook', 'Кейс для портфолио готов', 'lav');
+  }
+
+  /* ---------- «Творец» ---------- */
+  async creatorFlow(t) {
+    if (!t.prepared) { t.phase = 'ideas'; t.stage = 0; await this.prepare(t); t.prepared = true; }
+    if (!t.concepts || !t.concepts.length) {
+      if (!t.ideas || !t.ideas.length || t.regen) { t.phase = 'ideas'; this.changed(); await this.ideate(t); t.regen = false; }
+      if (this.S.night.on) {
+        const best = t.ideas.map((x, i) => [x.novelty, i]).sort((a, b) => b[0] - a[0]).slice(0, 2).map((x) => x[1]);
+        this.pickConcepts(t, best);
+        this.log('Ночью Творец выбрал сам: ' + t.concepts.map((c) => c.title).join(', '));
+      } else {
+        t.phase = 'choose';
+        t.status = 'choose';
+        this.addDecision({ kind: 'concepts', taskId: t.id, title: 'Выбери идеи: ' + short(t.title), text: '', data: { ideas: t.ideas, cliches: t.cliches || [] } });
+        this.toast('sparkle', 'Творец придумал ' + t.ideas.length + ' ' + plural(t.ideas.length, 'идею', 'идеи', 'идей') + ' — выбери, что рисовать', 'lav');
+        return;
+      }
+    }
+    t.phase = 'build';
+    this.writeConcepts(t);
+    await this.designFlow(t);
+  }
+
+  pickConcepts(t, picks) {
+    const used = new Set();
+    t.concepts = picks.map((i) => {
+      const c = t.ideas[i];
+      let f = slug(c.title) || 'koncept', k = 2;
+      while (used.has(f)) f = (slug(c.title) || 'koncept') + '-' + (k++);
+      used.add(f);
+      return { ...c, file: f };
+    });
+    t.attempt = 1;
+  }
+
+  async ideate(t) {
+    const shifts = P.pickShifts(4);
+    const seen = [
+      ...this.library.list().filter((c) => c.shelf === 'concepts').slice(0, 20).map((c) => `${c.title} — ${c.excerpt.slice(0, 100)}`),
+      ...(this.S.ideasSeen || []).slice(0, 30).map((x) => `${x.title} — ${x.idea}`)
+    ].slice(0, 40);
+    const banned = (t.ideasOld || []).map((x) => `${x.title} — ${x.idea}`);
+    const prompt = [
+      'Задача Андрия: ' + (t.text || t.title),
+      'Сдвиги для концептов (по одному на концепт, по порядку):\n' + shifts.map((x, i) => `${i + 1}. ${x.kind}: ${x.value}`).join('\n'),
+      seen.length ? 'Уже было в офисе — не повторяй:\n' + seen.map((x) => '• ' + x).join('\n') : '',
+      banned.length ? 'Андрий попросил другие идеи. Эти он уже видел — не повторяй ни их, ни их приёмы:\n' + banned.map((x) => '• ' + x).join('\n') : '',
+      'Бриф и файлы — в brief.md и inputs/. Верни 4 концепта.'
+    ].filter(Boolean).join('\n\n');
+    const r = await this.agent('creator', t, { system: P.creator(this.library.canonText()), prompt, cwd: t.dir, read: [this.library.root], tools: ['Read', 'Glob'], schema: P.IDEAS_SCHEMA, maxTurns: 10, maxUsd: 3, status: 'выписывает клише' });
+    const v = r.structured || parseJson(r.text) || {};
+    const txt = (x, n) => String(x == null ? '' : x).slice(0, n);
+    const ideas = (Array.isArray(v.ideas) ? v.ideas : []).slice(0, 4).map((x, i) => ({
+      id: i, title: txt(x.title || 'Идея ' + (i + 1), 80), idea: txt(x.idea, 400), why: txt(x.why, 300),
+      shift: txt(x.shift || (shifts[i] ? shifts[i].value : ''), 120), composition: txt(x.composition, 400), motion: txt(x.motion, 400), risk: txt(x.risk, 300),
+      palette: (Array.isArray(x.palette) ? x.palette : []).filter((c) => /^#[0-9a-f]{3,8}$/i.test(c && c.hex)).slice(0, 6).map((c) => ({ hex: c.hex, role: txt(c.role, 40) })),
+      fonts: (Array.isArray(x.fonts) ? x.fonts : []).slice(0, 3).map((f) => ({ family: txt(f && f.family, 40), use: txt(f && f.use, 60) })),
+      avoids: (Array.isArray(x.avoids) ? x.avoids : []).slice(0, 5).map((a) => txt(a, 80)),
+      novelty: clamp(Math.round(+x.novelty || 5), 1, 10)
+    }));
+    if (ideas.length < 2) throw new Error('Творец не смог придумать идеи — переформулируй задачу');
+    t.ideas = ideas;
+    t.cliches = (Array.isArray(v.cliches) ? v.cliches : []).slice(0, 16).map((c) => txt(c, 120));
+    this.S.ideasSeen = [...ideas.map((x) => ({ title: x.title, idea: x.idea.slice(0, 140), at: Date.now() })), ...(this.S.ideasSeen || [])].slice(0, 60);
+    this.log(`Творец: ${ideas.length} ${plural(ideas.length, 'идея', 'идеи', 'идей')} для «${short(t.title)}»`);
+  }
+
+  conceptText(c, i) {
+    return [
+      `### ${i + 1}. ${c.title} → out/${c.file}.html`,
+      'Идея: ' + c.idea, c.why ? 'Почему подходит: ' + c.why : '', 'Сдвиг: ' + c.shift,
+      'Палитра: ' + c.palette.map((p) => `${p.hex} — ${p.role}`).join('; '),
+      'Шрифты: ' + c.fonts.map((f) => `${f.family} — ${f.use}`).join('; '),
+      'Композиция: ' + c.composition, 'Движение: ' + c.motion,
+      c.avoids.length ? 'Не классика (обходит): ' + c.avoids.join('; ') : '', c.risk ? 'Риск: ' + c.risk : ''
+    ].filter(Boolean).join('\n');
+  }
+
+  writeConcepts(t) {
+    const md = ['# Выбранные концепты (режим «Творец»)', '', t.concepts.map((c, i) => this.conceptText(c, i)).join('\n\n'), '',
+      '## Кладбище клише этой задачи — запрещено', (t.cliches || []).map((c) => '- ' + c).join('\n') || '- (нет)', '',
+      '## Затёрто везде — тоже запрещено', P.GLOBAL_CLICHES.map((c) => '- ' + c).join('\n')].join('\n');
+    fs.writeFileSync(path.join(t.dir, 'concepts.md'), md, 'utf8');
+  }
+
+  async creatorCritic(t, files) {
+    const images = [];
+    const order = [];
+    for (const r of files.slice(0, 4)) {
+      images.push({ type: 'image/jpeg', data: fs.readFileSync(r.view).toString('base64') });
+      const fr = (r.frames || []).slice(0, 4);
+      fr.forEach((f) => images.push({ type: 'image/jpeg', data: fs.readFileSync(f.file).toString('base64') }));
+      order.push(`${r.name} ${r.w}×${r.h}: постер${fr.length ? ' + ' + fr.length + ' кадра движения' : ' (анимаций нет!)'}`);
+    }
+    const seen = (this.S.ideasSeen || []).slice(t.ideas ? t.ideas.length : 0, 30).map((x) => x.title).join('; ');
+    const prompt = [
+      'Задача: ' + (t.text || t.title),
+      t.feedback.length ? 'Андрий просил: ' + t.feedback.join(' / ') : '',
+      'Концепты:\n' + (t.concepts || []).map((c, i) => this.conceptText(c, i)).join('\n\n'),
+      t.cliches && t.cliches.length ? 'Клише категории (запрещено): ' + t.cliches.join('; ') : '',
+      seen ? 'Уже было в офисе: ' + seen : '',
+      'Картинки по порядку: ' + order.join(' | '),
+      'Канон:\n' + this.library.canonText(1800)
+    ].filter(Boolean).join('\n\n');
+    const r = await this.agent('critic', t, { system: P.creatorCritic, prompt, images: images.slice(0, 20), cwd: t.dir, tools: [], schema: P.CRITIC_SCHEMA, maxTurns: 4, maxUsd: 2, status: 'проверяет новизну и ремесло' });
+    const v = r.structured || parseJson(r.text) || {};
+    const score = clamp(Math.round(+v.score || 0), 0, 10);
+    return {
+      pass: !!v.pass && score >= 7, score,
+      summary: String(v.summary || 'без пояснений').slice(0, 500),
+      issues: (Array.isArray(v.issues) ? v.issues : []).slice(0, 8).map((i) => ({ file: String(i.file || ''), problem: String(i.problem || ''), fix: String(i.fix || '') }))
+    };
+  }
+
+  saveConcepts(t) {
+    for (const c of t.concepts || []) {
+      const r = (t.renders || []).find((x) => x.name === c.file) || null;
+      let thumb = '';
+      if (r) {
+        try {
+          const name = 'assets/' + c.file + '-' + Date.now().toString(36) + '.jpg';
+          fs.copyFileSync(r.thumb, path.join(this.library.root, 'concepts', name));
+          thumb = 'concepts/' + name;
+        } catch (e) { /* без превью */ }
+      }
+      this.library.add('concepts', {
+        title: c.title,
+        body: [c.idea, '**Палитра:** ' + c.palette.map((p) => `${p.hex} — ${p.role}`).join('; '), '**Шрифты:** ' + c.fonts.map((f) => `${f.family} — ${f.use}`).join('; '),
+          '**Композиция:** ' + c.composition, '**Движение:** ' + c.motion, '**Сдвиг:** ' + c.shift, c.avoids.length ? '**Не классика:** ' + c.avoids.join('; ') : '',
+          'Задача: ' + t.title + (r && r.html ? '\nЖивой макет: ' + path.join(t.dir, 'result', path.basename(r.html)) : '')].filter(Boolean).join('\n\n'),
+        tags: ['творец'], source: 'Творец', palette: c.palette.map((p) => p.hex), fonts: c.fonts.map((f) => f.family), thumb
+      });
+    }
   }
 
   /* ---------- куратор ---------- */
@@ -697,7 +1134,7 @@ class Office extends EventEmitter {
   }
 
   /* ---------- решения ---------- */
-  async decide(id, action, comment = '') {
+  async decide(id, action, comment = '', extra = {}) {
     const S = this.S;
     const d = S.decisions.find((x) => x.id === id);
     if (!d) return;
@@ -737,7 +1174,37 @@ class Office extends EventEmitter {
         this.librarian(t, 'вернул на доработку', comment);
       }
     } else if (d.kind === 'help' && t) {
+      if (action === 'accept' && !(t.renders || []).length) { S.decisions.push(d); throw new Error('Принимать нечего — макетов нет'); }
       if (action === 'retry') { if (comment) t.feedback.push(comment); t.attempt = 1; this.requeue(t, true); } else if (action === 'accept') { await this.deliver(t); } else { t.status = 'stopped'; }
+    } else if (d.kind === 'concepts' && t) {
+      if (action === 'draw') {
+        const picks = [...new Set((extra.picks || []).map(Number))].filter((i) => t.ideas && t.ideas[i]);
+        if (!picks.length) { S.decisions.push(d); throw new Error('Выбери хотя бы одну идею'); }
+        this.pickConcepts(t, picks);
+        this.log('Рисуем: ' + t.concepts.map((c) => c.title).join(', '));
+        this.requeue(t, true);
+      } else if (action === 'more') {
+        t.ideasOld = [...(t.ideasOld || []), ...(t.ideas || [])].slice(-12);
+        t.regen = true;
+        this.log('Творец ищет другие идеи: ' + t.title);
+        this.requeue(t, true);
+      } else t.status = 'stopped';
+    } else if (d.kind === 'review' && t) {
+      let n = 0;
+      if (action === 'lessons') {
+        for (const l of (d.data && d.data.lessons) || []) {
+          if (this.library.list().some((c) => c.title.toLowerCase() === l.title.toLowerCase())) continue;
+          this.library.add('lessons', { title: l.title, body: l.text, tags: ['разбор'], source: 'Ревьюер' });
+          n++;
+        }
+        S.stats.lessons += n;
+      }
+      const rv = d.data || {};
+      this.library.add('notes', { title: 'Разбор: ' + t.title, body: [`Оценка ${rv.score}/10. ${rv.summary || ''}`, (rv.top || []).length ? 'Главное исправить:\n' + rv.top.map((x, i) => `${i + 1}. ${x}`).join('\n') : '', t.report ? 'Отчёт: ' + t.report : ''].filter(Boolean).join('\n\n'), tags: ['разбор'], source: 'Ревьюер' });
+      t.status = 'done';
+      t.stage = 3;
+      t.doneAt = Date.now();
+      this.toast('book', n ? `Разбор в «Конспектах», уроков записано: ${n}` : 'Разбор сохранён в «Конспектах»', 'sky');
     } else if (d.kind === 'lesson') {
       if (action === 'yes') {
         this.library.add(d.data.shelf || 'lessons', { title: d.title, body: d.text || d.title, tags: d.data.tags || [], source: d.data.who || 'офис' });
@@ -777,7 +1244,7 @@ class Office extends EventEmitter {
   }
 
   busy() { return this.runs.size > 0; }
-  shutdown() { this.closing = true; clearInterval(this.nightTimer); for (const r of this.runs.values()) r.ac.abort(); this.store.save(true); }
+  shutdown() { this.closing = true; clearInterval(this.nightTimer); clearInterval(this.limitsTimer); for (const r of this.runs.values()) r.ac.abort(); this.store.save(true); }
 }
 
 module.exports = { Office, unzipTo, copyTree, parseJson };

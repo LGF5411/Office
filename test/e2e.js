@@ -100,6 +100,127 @@ const pngSize = (f) => { const b = fs.readFileSync(f); return [b.readUInt32BE(16
   await win.waitForSelector('.lc .cover');
   await win.screenshot({ path: path.join(SHOTS, '04-library.png') });
 
+  // Творец: 4 идеи → выбор двух → макеты с раскадровкой → «да» → полка «Концепты»
+  await win.click('[data-v="office"]');
+  await win.click('[data-act="mode"][data-m="creator"]');
+  await win.fill('#brief', 'Яркий современный дизайн для крема, 1080×1350');
+  await win.click('[data-act="send"]');
+  await win.waitForFunction(() => window.__S.decisions.some((d) => d.kind === 'concepts'), null, { timeout: 60000, polling: 500 });
+  await win.click('[data-v="decisions"]');
+  await win.waitForSelector('.idea');
+  ok((await win.locator('.idea').count()) === 4, 'Творец прислал 4 идеи');
+  await win.locator('.idea').nth(0).click();
+  await win.locator('.idea').nth(2).click();
+  ok((await win.locator('.idea.on').count()) === 2, 'выбрано две идеи');
+  await win.waitForTimeout(450);
+  await win.screenshot({ path: path.join(SHOTS, '12-ideas.png') });
+  await win.click('[data-act="ideasDraw"]');
+  await win.waitForFunction(() => window.__S.decisions.some((d) => d.kind === 'result' && d.thumbs.some((x) => x.frames.length)), null, { timeout: 90000, polling: 500 });
+  s = await win.evaluate(() => window.office.get());
+  const ct = s.tasks.find((x) => x.kind === 'creator');
+  ok(ct.renders.length === 2 && ct.renders.every((r) => r.frames.length === 4), 'два концепта, у каждого 4 кадра раскадровки');
+  ok(ct.renders.every((r) => String(pngSize(r.full)) === '1080,1350'), 'постеры ровно 1080×1350');
+  await win.waitForSelector('.decs .frames img');
+  await win.waitForTimeout(450);
+  await win.screenshot({ path: path.join(SHOTS, '13-creator-result.png') });
+  const cd = s.decisions.find((d) => d.kind === 'result' && d.taskId === ct.id);
+  await win.click(`[data-act="decide"][data-id="${cd.id}"][data-a="yes"]`);
+  await win.waitForFunction(() => window.__S.library.filter((c) => c.shelf === 'concepts').length === 2, null, { timeout: 20000 });
+  const res2 = path.join(ct.dir, 'result');
+  ok(fs.readdirSync(res2).filter((f) => /\.html$/.test(f)).length === 2 && fs.readdirSync(res2).filter((f) => /\.f\d\.jpg$/.test(f)).length === 8, 'в result: 2 живых HTML и 8 кадров');
+  ok(true, 'концепты на полке «Концепты»');
+
+  // Набор размеров из сданной задачи — через интерфейс
+  await win.click('[data-v="office"]');
+  await win.click(`[data-act="pickTask"][data-id="${tid}"]`);
+  await win.click(`[data-act="panel"][data-k="adapt"][data-id="${tid}"]`);
+  await win.click('[data-act="sizeToggle"][data-s="1080x1350"]');
+  await win.click('[data-act="sizeToggle"][data-s="728x90"]');
+  await win.fill('#sizeIn', '1500х500');
+  await win.click('[data-act="sizeAdd"]');
+  ok((await win.locator('.sz.on').count()) === 3, 'выбрано три размера, свой (с русской «х») добавлен');
+  await win.waitForTimeout(300);
+  await win.screenshot({ path: path.join(SHOTS, '14-sizes.png') });
+  await win.click('[data-act="adaptGo"]');
+  await win.waitForFunction(() => window.__S.decisions.some((d) => d.kind === 'result' && (window.__S.tasks.find((x) => x.id === d.taskId) || {}).kind === 'adapt'), null, { timeout: 120000, polling: 500 });
+  s = await win.evaluate(() => window.office.get());
+  const at = s.tasks.find((x) => x.kind === 'adapt');
+  ok(at.attempt === 2, 'критик адаптации сверил с мастером и вернул на правку');
+  ok(at.renders.map((r) => r.name).sort().join() === 'banner-1080x1350,banner-1500x500,banner-728x90', 'размеры: ' + at.renders.map((r) => r.name).join(', '));
+  ok(at.renders.every((r) => String(pngSize(r.full)) === r.name.split('-').pop().replace('x', ',')), 'каждый PNG ровно своего размера');
+  const ad = s.decisions.find((d) => d.kind === 'result' && d.taskId === at.id);
+  await win.click('[data-v="decisions"]');
+  await win.click(`[data-act="decide"][data-id="${ad.id}"][data-a="yes"]`);
+  await win.waitForFunction((id) => window.__S.tasks.find((x) => x.id === id).status === 'done', at.id, { timeout: 30000 });
+  ok(fs.readdirSync(path.join(at.dir, 'result')).filter((f) => /\.png$/.test(f)).length === 3, 'набор размеров сдан в result');
+
+  // Кейс для портфолио из задачи Творца — через интерфейс
+  await win.click('[data-v="office"]');
+  await win.click(`[data-act="pickTask"][data-id="${ct.id}"]`);
+  await win.click(`[data-act="panel"][data-k="case"][data-id="${ct.id}"]`);
+  await win.click('[data-act="caseLang"][data-l="ru"]');
+  await win.waitForTimeout(300);
+  await win.screenshot({ path: path.join(SHOTS, '15-case-panel.png') });
+  await win.click('[data-act="caseGo"]');
+  await win.waitForFunction(() => window.__S.tasks.some((x) => x.kind === 'case' && x.status === 'done'), null, { timeout: 60000, polling: 500 });
+  s = await win.evaluate(() => window.office.get());
+  const kt = s.tasks.find((x) => x.kind === 'case');
+  const khtml = fs.readFileSync(kt.caseHtml, 'utf8');
+  ok(/Крем, который двигается/.test(khtml) && /lang="ru"/.test(khtml), 'страница кейса собрана на русском');
+  ok(fs.readdirSync(path.join(path.dirname(kt.caseHtml), 'img')).length === 10, 'в кейсе 2 макета и 8 кадров');
+  const cwp = app.waitForEvent('window');
+  await app.evaluate(({ BrowserWindow }, f) => { const w = new BrowserWindow({ width: 1440, height: 900, show: true }); w.loadFile(f); }, kt.caseHtml);
+  const cp = await cwp;
+  await cp.waitForLoadState();
+  const cph = await cp.evaluate(() => document.documentElement.scrollHeight);
+  for (let y = 0; y < cph; y += 500) { await cp.evaluate((v) => window.scrollTo(0, v), y); await cp.waitForTimeout(60); }
+  await cp.waitForTimeout(1000);
+  await cp.screenshot({ path: path.join(SHOTS, '16-case-1440.png'), fullPage: true });
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => /Кейс|Крем/.test(x.getTitle())); if (w) w.setContentSize(390, 844); });
+  await cp.waitForTimeout(500);
+  await cp.evaluate(() => window.scrollTo(0, 0));
+  await cp.waitForTimeout(500);
+  await cp.screenshot({ path: path.join(SHOTS, '17-case-390.png') });
+  await cp.close();
+
+  // Разбор сайта через интерфейс: ссылка → ПК и телефон → уроки
+  await win.click('[data-v="office"]');
+  await win.click('[data-act="mode"][data-m="review"]');
+  await win.click('[data-act="link"]');
+  await win.fill('#linkIn', 'http://127.0.0.1:8765/');
+  await win.click('[data-act="addlink"]');
+  await win.fill('#brief', 'Посмотри мобильную версию и путь к заказу');
+  await win.waitForTimeout(300);
+  await win.screenshot({ path: path.join(SHOTS, '18-review-composer.png') });
+  const lessons0 = s.library.filter((c) => c.shelf === 'lessons').length;
+  await win.click('[data-act="send"]');
+  await win.waitForFunction(() => window.__S.decisions.some((d) => d.kind === 'review'), null, { timeout: 90000, polling: 500 });
+  s = await win.evaluate(() => window.office.get());
+  const rt = s.tasks.find((x) => x.kind === 'review');
+  const rshots = fs.readdirSync(path.join(rt.dir, 'shots')).filter((f) => /\.png$/.test(f));
+  ok(rshots.some((f) => /desktop/.test(f)) && rshots.some((f) => /phone/.test(f)), 'сайт снят на ПК и телефоне: ' + rshots.join(', '));
+  ok(String(pngSize(path.join(rt.dir, 'shots', rshots.find((f) => /phone-1\.png$/.test(f))))) === '390,844', 'снимок телефона 390×844');
+  ok(String(pngSize(path.join(rt.dir, 'shots', rshots.find((f) => /desktop-1\.png$/.test(f))))) === '1920,1080', 'снимок ПК 1920×1080');
+  ok(fs.existsSync(rt.report) && /Главное исправить/.test(fs.readFileSync(rt.report, 'utf8')), 'отчёт report.md записан');
+  const rd = s.decisions.find((d) => d.kind === 'review');
+  ok(rd.data.facts.length >= 12, 'автопроверки: ' + rd.data.facts.map((f) => f.join(': ')).join(' | '));
+  await win.click('[data-v="decisions"]');
+  await win.waitForSelector('.rv .iss li');
+  await win.waitForTimeout(450);
+  await win.screenshot({ path: path.join(SHOTS, '19-review.png'), fullPage: true });
+  await win.click(`[data-act="decide"][data-id="${rd.id}"][data-a="lessons"]`);
+  await win.waitForFunction((n) => window.__S.library.filter((c) => c.shelf === 'lessons').length === n + 2, lessons0, { timeout: 10000 });
+  s = await win.evaluate(() => window.office.get());
+  ok(s.library.some((c) => c.shelf === 'notes' && /^Разбор:/.test(c.title)), 'разбор в «Конспектах», два урока на полке');
+  ok(s.tasks.find((x) => x.id === rt.id).status === 'done', 'задача разбора закрыта');
+
+  // Цена заранее: замеры расхода и оценка в % недели
+  ok(s.est && s.est.ratio > 0 && s.est.n >= 5, 'оценка по прошлым задачам: ' + (s.est && s.est.n) + ' замеров, design ≈ ' + Math.round(s.est.tok.design / 1000) + ' тыс.');
+  ok(s.tasks.filter((x) => x.pct != null).length >= 4, 'у задач записан расход в % недели');
+  await win.click('[data-v="office"]');
+  await win.click('[data-act="mode"][data-m="task"]');
+  ok(/недели/.test(await win.locator('#composer .est').innerText()), 'в композере видна цена заранее: ' + await win.locator('#composer .est').innerText());
+
   await win.click('[data-v="settings"]');
   await win.screenshot({ path: path.join(SHOTS, '05-settings.png'), fullPage: true });
   await win.click('.top [data-act="night"]');

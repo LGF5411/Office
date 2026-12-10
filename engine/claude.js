@@ -139,6 +139,7 @@ async function run(o) {
   try {
     for await (const m of query({ prompt, options })) {
       if (m.type === 'system' && m.subtype === 'init') model = m.model || model;
+      else if (m.type === 'rate_limit_event' && o.onEvent) o.onEvent({ kind: 'limit', info: m.rate_limit_info || {} });
       else if (m.type === 'assistant') {
         for (const b of (m.message && m.message.content) || []) {
           if (b.type === 'text' && b.text && b.text.trim()) { lastText = b.text; if (o.onEvent) o.onEvent({ kind: 'text', text: b.text }); }
@@ -172,7 +173,22 @@ async function run(o) {
   return out;
 }
 
-// Проверка входа без траты токенов: спрашиваем у Claude Code данные аккаунта.
+// Лимиты подписки Claude (5 часов и неделя) — без траты токенов. API в SDK пока экспериментальный.
+const USAGE_FN = ['usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET', 'getUsage'];
+function limitsFrom(u) {
+  const r = u && u.rate_limits;
+  if (!r) return null;
+  const pick = (w) => (w && w.utilization != null ? { pct: Math.round((w.utilization_precise != null ? w.utilization_precise : w.utilization) * 10) / 10, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null } : null);
+  const out = { week: pick(r.seven_day), session: pick(r.five_hour), at: Date.now() };
+  return out.week || out.session ? out : null;
+}
+async function readLimits(q) {
+  const name = USAGE_FN.find((n) => typeof q[n] === 'function');
+  if (!name) return null;
+  try { return limitsFrom(await Promise.race([q[name]({ skipBehaviors: true }), sleep(20000).then(() => null)])); } catch (e) { return null; }
+}
+
+// Проверка входа без траты токенов: спрашиваем у Claude Code данные аккаунта и лимиты.
 async function check(key) {
   const { query } = await sdk();
   const ac = new AbortController();
@@ -186,7 +202,8 @@ async function check(key) {
   try {
     const info = await Promise.race([q.accountInfo(), sleep(30000).then(() => { throw new Error('Claude не отвечает'); })]);
     const src = (info && (info.apiKeySource !== 'none' && info.apiKeySource)) || (info && info.tokenSource !== 'none' && info.tokenSource) || '';
-    return { ok: !!(info && (info.email || src)), email: (info && info.email) || '', plan: (info && info.subscriptionType) || '', source: src || (info && info.email ? 'claude.ai' : '') };
+    const ok = !!(info && (info.email || src));
+    return { ok, email: (info && info.email) || '', plan: (info && info.subscriptionType) || '', source: src || (info && info.email ? 'claude.ai' : ''), limits: ok ? await readLimits(q) : null };
   } catch (e) {
     const err = classify(e && e.message);
     return { ok: false, error: err.code === 'auth' ? '' : err.message };
@@ -195,6 +212,16 @@ async function check(key) {
     ac.abort();
     await Promise.race([drain, sleep(2000)]);
   }
+}
+
+async function limits(key) {
+  const { query } = await sdk();
+  const ac = new AbortController();
+  let release;
+  const hold = new Promise((r) => { release = r; });
+  const q = query({ prompt: (async function* () { await hold; })(), options: { abortController: ac, env: buildEnv(key), pathToClaudeCodeExecutable: binaryPath() || undefined, settingSources: [], persistSession: false, tools: [], permissionMode: 'default', cwd: os.tmpdir() } });
+  const drain = (async () => { try { for await (const m of q) { void m; } } catch (e) { /* закрыли сами */ } })();
+  try { return await readLimits(q); } finally { release(); ac.abort(); await Promise.race([drain, sleep(2000)]); }
 }
 
 function openLogin(cwd) {
@@ -221,6 +248,6 @@ async function mcpServer(defs) {
 }
 
 module.exports = {
-  MODELS, OfficeError, run, check, openLogin, mcpServer, binaryPath, classify, sandbox, describeTool,
+  MODELS, OfficeError, run, check, limits, limitsFrom, openLogin, mcpServer, binaryPath, classify, sandbox, describeTool,
   setVersion(v) { appVersion = v; }
 };

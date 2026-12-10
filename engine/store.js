@@ -2,11 +2,12 @@
 const path = require('path');
 const { readJson, writeJson, ensureDir, isoWeek } = require('./util');
 
-const ROLES = ['designer', 'critic', 'curator', 'librarian', 'chief'];
+const ROLES = ['designer', 'critic', 'curator', 'librarian', 'chief', 'creator', 'reviewer', 'writer'];
 const DEFAULT_CONFIG = {
   workspace: '',
-  models: { designer: 'sonnet', critic: 'haiku', curator: 'haiku', librarian: 'haiku', chief: 'fable' },
-  weeklyBudget: 1500, // тысяч «весовых» токенов в неделю
+  models: { designer: 'sonnet', critic: 'haiku', curator: 'haiku', librarian: 'haiku', chief: 'fable', creator: 'opus', reviewer: 'opus', writer: 'sonnet' },
+  weeklyBudget: 1500, // тысяч «весовых» токенов в неделю — свой счётчик офиса
+  planStop: 90, // агенты встают, когда недельный лимит подписки Claude дошёл до этого процента
   attempts: 3,
   night: { until: '08:00', tasks: 5, chief: 2 },
   key: '' // ключ или токен Claude, зашифрован средствами Windows (safeStorage)
@@ -19,7 +20,9 @@ const emptyState = () => ({
   stats: { week: isoWeek(), tokens: 0, cost: 0, done: 0, lessons: 0, chief: 0, repeats: 0 },
   night: { on: false, startedAt: 0, done: 0, chief: 0 },
   log: [],
-  access: []
+  access: [],
+  ideasSeen: [],
+  costs: []
 });
 
 function createStore({ userData, defaultWorkspace, crypt }) {
@@ -38,7 +41,7 @@ function createStore({ userData, defaultWorkspace, crypt }) {
   function loadState() {
     ensureDir(config.workspace);
     const s = readJson(stateFile(), null);
-    state = s && s.v === 2 ? { ...emptyState(), ...s, stats: { ...emptyState().stats, ...s.stats }, night: { ...emptyState().night, ...s.night } } : emptyState();
+    state = s && s.v === 2 ? { ...emptyState(), ...s, ideasSeen: s.ideasSeen || [], costs: s.costs || [], stats: { ...emptyState().stats, ...s.stats }, night: { ...emptyState().night, ...s.night } } : emptyState();
     // задачи, прерванные закрытием программы, возвращаем в очередь
     for (const t of state.tasks) if (t.status === 'working') { t.status = 'queued'; t.now = null; }
     return state;

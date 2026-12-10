@@ -72,18 +72,35 @@ function grab(win, w, h) {
   });
 }
 
+function fitImg(img, max) {
+  const { width: w, height: h } = img.getSize();
+  return Math.max(w, h) > max ? img.resize(w >= h ? { width: max, quality: 'best' } : { height: max, quality: 'best' }) : img;
+}
+
 function saveViews(img, base) {
   // PNG в полном размере, view.jpg ≤1568 px — для глаз агентов, thumb.jpg ≤480 px — для интерфейса
   const { width: w, height: h } = img.getSize();
   fs.writeFileSync(base + '.png', img.toPNG());
-  const fit = (max) => (Math.max(w, h) > max ? img.resize(w >= h ? { width: max, quality: 'best' } : { height: max, quality: 'best' }) : img);
-  fs.writeFileSync(base + '.view.jpg', fit(1568).toJPEG(86));
-  fs.writeFileSync(base + '.thumb.jpg', fit(480).toJPEG(82));
+  fs.writeFileSync(base + '.view.jpg', fitImg(img, 1568).toJPEG(86));
+  fs.writeFileSync(base + '.thumb.jpg', fitImg(img, 480).toJPEG(82));
   return { png: base + '.png', view: base + '.view.jpg', thumb: base + '.thumb.jpg', w, h };
 }
 
-// Макет out/<имя>.html → renders/<имя>.png
-function renderHtml(file, outDir) {
+// Остановить все CSS-анимации на нужной секунде (Web Animations API) — для раскадровки и честного постера
+async function animCount(wc) {
+  try { return await wc.executeJavaScript('document.getAnimations ? document.getAnimations().length : 0', true); } catch (e) { return 0; }
+}
+async function seek(wc, sec) {
+  try {
+    await Promise.race([wc.executeJavaScript(`(() => {
+      const an = document.getAnimations ? document.getAnimations() : [];
+      an.forEach((a) => { try { a.pause(); a.currentTime = ${Math.round(sec * 1000)}; } catch (e) {} });
+      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(an.length)))); })()`, true), sleep(3000)]);
+  } catch (e) { /* страница без анимаций */ }
+}
+
+// Макет out/<имя>.html → renders/<имя>.png; с opts.frames — ещё раскадровка renders/<имя>.f1…fN.jpg
+function renderHtml(file, outDir, opts = {}) {
   return serial(async () => {
     const html = fs.readFileSync(file, 'utf8');
     const { w, h } = sizeOf(html);
@@ -94,9 +111,20 @@ function renderHtml(file, outDir) {
       win.setContentSize(w, h);
       await Promise.race([win.loadFile(file), sleep(20000)]);
       await settle(win.webContents, 350);
+      const base = path.join(outDir, path.basename(file, path.extname(file)));
+      const anims = await animCount(win.webContents);
+      const frames = [];
+      if (opts.frames && anims) {
+        for (let i = 0; i < opts.frames.length; i++) {
+          await seek(win.webContents, opts.frames[i]);
+          const fr = await grab(win, w, h);
+          if (fr && !fr.isEmpty()) { const f = `${base}.f${i + 1}.jpg`; fs.writeFileSync(f, fitImg(fr, 480).toJPEG(80)); frames.push({ file: f, t: opts.frames[i] }); }
+        }
+      }
+      if (anims) await seek(win.webContents, opts.poster || 3.2);
       const img = await grab(win, w, h);
       if (!img || img.isEmpty()) throw new Error('Не получилось снять макет ' + path.basename(file));
-      return saveViews(img, path.join(outDir, path.basename(file, path.extname(file))));
+      return { ...saveViews(img, base), frames, html: file, anims };
     } finally { if (!win.isDestroyed()) win.destroy(); }
   });
 }
@@ -170,6 +198,69 @@ function captureSite(url, outDir, name) {
   });
 }
 
+// ---------- Разбор сайта: ПК 1920 и телефон 390, снимки экранов и автопроверки ----------
+const JS_AUDIT = (mobile) => `(() => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity !== 0; };
+  const sizes = new Map(); let minFont = 99, small = 0, k = 0, n;
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while ((n = w.nextNode()) && k < 4000) {
+    const t = n.textContent.trim(); const el = n.parentElement;
+    if (!t || !el || !vis(el)) continue;
+    k++; const fs = parseFloat(getComputedStyle(el).fontSize);
+    sizes.set(Math.round(fs), 1); if (fs < minFont) minFont = fs; if (fs < 12) small++;
+  }
+  const fonts = new Set();
+  Array.from(document.querySelectorAll('body *')).slice(0, 3000).forEach((el) => fonts.add(getComputedStyle(el).fontFamily.split(',')[0].replace(/["']/g, '').trim()));
+  let reduced = false;
+  try { for (const sh of Array.from(document.styleSheets)) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } for (const r of Array.from(rules || [])) { if (r.media && /prefers-reduced-motion/.test(r.media.mediaText) && /(animation|transition)[^;]*(none|0s|0\\.0)/.test(r.cssText)) reduced = true; } } } catch (e) {}
+  const targets = ${mobile} ? Array.from(document.querySelectorAll('a, button, [role=button], input, select')).filter((el) => { if (!vis(el)) return false; const r = el.getBoundingClientRect(); return r.height < 40 || r.width < 40; }).length : 0;
+  const inputs = ${mobile} ? Array.from(document.querySelectorAll('input, select, textarea')).filter((el) => vis(el) && parseFloat(getComputedStyle(el).fontSize) < 16).length : 0;
+  const ctas = Array.from(document.querySelectorAll('a, button')).filter(vis).map((el) => (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ')).filter((x) => x && x.length < 40).slice(0, 14);
+  const nav = document.querySelector('nav'); const res = performance.getEntriesByType('resource'); const ne = performance.getEntriesByType('navigation')[0];
+  return { title: document.title, lang: document.documentElement.lang || '', desc: (document.querySelector('meta[name="description"]') || {}).content || '',
+    h1: document.querySelectorAll('h1').length, images: document.images.length, imgNoAlt: Array.from(document.images).filter((i) => !i.alt).length,
+    minFont: minFont === 99 ? 0 : Math.round(minFont * 10) / 10, smallText: small, fontSizes: sizes.size, fonts: Array.from(fonts).filter(Boolean).slice(0, 8),
+    reducedMotionOff: reduced, anims: document.getAnimations ? document.getAnimations().length : 0,
+    overflowX: document.documentElement.scrollWidth > innerWidth + 2, smallTargets: targets, smallInputs: inputs, ctas,
+    navLinks: nav ? nav.querySelectorAll('a').length : 0, height: document.documentElement.scrollHeight,
+    loadMs: ne ? Math.round(ne.duration) : 0, requests: res.length, kb: Math.round(res.reduce((a, r) => a + (r.transferSize || 0), 0) / 1024) };
+})()`;
+const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+function auditSite(url, outDir, name) {
+  return serial(async () => {
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    ensureDir(outDir);
+    const out = { url };
+    for (const p of [{ key: 'desktop', w: 1920, h: 1080, screens: 3 }, { key: 'phone', w: 390, h: 844, screens: 3, mobile: true }]) {
+      const win = makeWin(p.w, p.h, captureSession());
+      try {
+        win.webContents.on('will-navigate', (e, u) => { if (!/^https?:/i.test(u)) e.preventDefault(); });
+        win.setContentSize(p.w, p.h);
+        const ua = p.mobile ? PHONE_UA : win.webContents.getUserAgent().replace(/\s*(Electron|agent-office)\/\S+/gi, '');
+        await Promise.race([win.loadURL(url, { userAgent: ua }), sleep(25000)]);
+        await settle(win.webContents, 2000);
+        const height = await win.webContents.executeJavaScript('document.documentElement.scrollHeight', true).catch(() => p.h);
+        const shots = [];
+        let anims = 0;
+        for (let i = 0; i < p.screens; i++) {
+          if (i) {
+            if (i * p.h > height - p.h / 3) break;
+            await win.webContents.executeJavaScript(`window.scrollTo(0, ${i * p.h}); true`, true).catch(() => {});
+            await settle(win.webContents, 1100);
+          }
+          anims = Math.max(anims, await animCount(win.webContents));
+          const img = await grab(win, p.w, p.h);
+          if (img && !img.isEmpty()) shots.push(saveViews(img, path.join(outDir, `${name}-${p.key}-${i + 1}`)));
+        }
+        const info = (await Promise.race([win.webContents.executeJavaScript(JS_AUDIT(!!p.mobile), true), sleep(8000).then(() => null)]).catch(() => null)) || {};
+        out[p.key] = { ...info, anims: Math.max(anims, info.anims || 0), shots };
+      } finally { if (!win.isDestroyed()) win.destroy(); }
+    }
+    return out;
+  });
+}
+
 // Фото → уменьшенная копия JPEG (для глаз агентов и превью). WebP/GIF Electron не читает — вернёт null.
 function imageFit(file, max, dest) {
   const img = nativeImage.createFromPath(file);
@@ -181,4 +272,4 @@ function imageFit(file, max, dest) {
   return buf;
 }
 
-module.exports = { renderHtml, captureSite, imageFit, sizeOf, toHex, palette };
+module.exports = { renderHtml, captureSite, auditSite, imageFit, sizeOf, toHex, palette };
