@@ -319,8 +319,9 @@ class Office extends EventEmitter {
   blocked() {
     if (!this.conn.ok) return { reason: 'auth' };
     this.store.weekRoll();
-    if (this.S.stats.tokens >= this.cfg.weeklyBudget * 1000) return { reason: 'budget' };
     const wk = this.limits && this.limits.week;
+    // Счётчик офиса в токенах — запасной: пока Claude отдаёт настоящий лимит недели, стоп — по нему (planStop), а не по счётчику
+    if (!(wk && wk.pct != null) && this.S.stats.tokens >= this.cfg.weeklyBudget * 1000) return { reason: 'budget' };
     if (wk && wk.pct >= (this.cfg.planStop || 100) && (!wk.resetsAt || Date.now() < wk.resetsAt)) {
       clearTimeout(this.planT);
       if (wk.resetsAt) this.planT = setTimeout(() => this.refreshLimits(true), Math.min(2 ** 31 - 1, Math.max(60000, wk.resetsAt - Date.now() + 60000)));

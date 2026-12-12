@@ -691,7 +691,8 @@
         <div class="field"><span class="l">${ic('clock', 16)}Claude за 5 часов</span><b class="val">${S.limits && S.limits.session ? pTxt(S.limits.session.pct) + (S.limits.session.resetsAt ? ' · до ' + time(S.limits.session.resetsAt) : '') : 'нет данных'}</b></div>
         <div class="field"><label for="planStop">${ic('pause', 16)}Агенты встают на</label>${sel('planStop', cfg.planStop || 90, [70, 80, 90, 95, 100].map((v) => [v, v + '% недели']), 'data-cfg="planStop"')}</div>
         <div class="field"><label for="budget">${ic('coin', 16)}Счётчик офиса</label><b class="val" id="budgetv">${ktok(S.stats.tokens)} из ${ktok(cfg.weeklyBudget * 1000)}</b></div>
-        <input class="wide-range" id="budget" type="range" min="250" max="10000" step="250" value="${cfg.weeklyBudget}" data-cfg="budget" aria-label="Счётчик офиса на неделю">
+        <input class="wide-range" id="budget" type="range" min="250" max="50000" step="250" value="${cfg.weeklyBudget}" data-cfg="budget" aria-label="Счётчик офиса на неделю">
+        <p class="note">${week() && week().pct != null ? 'Запасной стоп: сейчас Claude отдаёт настоящий лимит недели, и агенты встают по нему. Счётчик сработает, только если лимиты перестанут приходить.' : 'Claude не отдаёт лимит недели — агенты встают по этому счётчику.'}</p>
         <div class="field"><label for="attempts">${ic('repeat', 16)}Раундов проверки</label>${sel('attempts', cfg.attempts, [1, 2, 3].map((v) => [v, v]), 'data-cfg="attempts"')}</div>
         <div class="field"><label for="taskCap">${ic('gauge', 16)}Тормоз на задачу</label>${sel('taskCap', cfg.taskCap == null ? 3 : cfg.taskCap, [[1, '1% недели'], [2, '2% недели'], [3, '3% недели'], [5, '5% недели'], [8, '8% недели'], [0, 'без тормоза']], 'data-cfg="taskCap"')}</div>
         <p class="note">После этих раундов офис спрашивает тебя, а не зовёт главного. Тормоз ставит задачу на паузу на этом % недели, Творцу — вдвое, сайту — ×5 (это целый проект).</p>
