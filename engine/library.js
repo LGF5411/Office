@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { slug, ensureDir, readJson, writeJson } = require('./util');
 
-const SHELVES = ['canon', 'guides', 'lessons', 'recipes', 'refs', 'concepts', 'archive', 'notes'];
+const SHELVES = ['canon', 'guides', 'lessons', 'recipes', 'refs', 'concepts', 'etudes', 'archive', 'notes'];
 
 function parse(md) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(md);
@@ -113,6 +113,8 @@ class Library {
             home: SHELVES.includes(meta.shelf) ? meta.shelf : '',
             thumb: thumb && fs.existsSync(thumb) ? thumb : '',
             frames: (Array.isArray(meta.frames) ? meta.frames : []).map((f) => path.join(this.root, f)).filter((f) => fs.existsSync(f)),
+            data: meta.data && fs.existsSync(path.join(this.root, meta.data)) ? path.join(this.root, meta.data) : '',
+            link: meta.link || '',
             body,
             excerpt: body.split(/\n\s*\n/)[0].replace(/^#+\s*/gm, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().replace(/^(.{157})[\s\S]{4,}$/, (m, a) => a.replace(/\s+\S*$/, '').replace(/[\s,;:—–-]+$/, '') + '…')
           });
@@ -124,12 +126,12 @@ class Library {
     return out;
   }
 
-  add(shelf, { title, body, tags = [], source = '', palette = [], fonts = [], thumb = '', who = '', seed = '', frames = [] }) {
+  add(shelf, { title, body, tags = [], source = '', palette = [], fonts = [], thumb = '', who = '', seed = '', frames = [], data = '', link = '' }) {
     if (!SHELVES.includes(shelf)) shelf = 'notes';
     const dir = path.join(this.root, shelf);
     let name = slug(title) + '.md', i = 2;
     while (fs.existsSync(path.join(dir, name))) name = slug(title) + '-' + (i++) + '.md';
-    const meta = { title, shelf, tags, source, palette, fonts, thumb, frames, who, seed, created: new Date().toISOString().slice(0, 16).replace('T', ' '), used: 0 };
+    const meta = { title, shelf, tags, source, palette, fonts, thumb, frames, who, seed, data, link, created: new Date().toISOString().slice(0, 16).replace('T', ' '), used: 0 };
     fs.writeFileSync(path.join(dir, name), serialize(meta, body), 'utf8');
     this.cache = null;
     return shelf + '/' + name;

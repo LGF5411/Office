@@ -11,6 +11,7 @@ const { slug, ensureDir } = require('./util');
 const txt = (x, n) => String(x == null ? '' : x).trim().slice(0, n);
 const arr = (x) => (Array.isArray(x) ? x : []);
 const GALLERY_WORDS = /галере|подборк|референс|насмотр/i;
+const LEARN_WORDS = /галере|подборк|референс|насмотр|каталог|изуч|отбер|обуч|учи/i;
 
 module.exports = (H) => {
   const { parseJson, short, plural, hostOf } = H;
@@ -75,8 +76,16 @@ module.exports = (H) => {
           await this.studyPalettes(t, scan.palettes, hostOf(a.url));
           continue;
         }
+        const isBig = (sc) => sc && this.sectionsOf(sc).mode !== 'one' && ((sc.map && sc.map.cards.length >= 6) || sc.entries.length >= 6 || (sc.urls || []).length >= 30);
+        // Андрий просит учиться, а каталог не узнан — второй заход (сайт мог долго грузиться или проверять «браузер»)
+        if (scan && !isBig(scan) && LEARN_WORDS.test(t.text || '')) { try { this.setNow('curator', t, 'смотрит ' + a.name + ' ещё раз'); scan = await this.render.scanSource(a.url); } catch (e) { /* остаётся первый снимок */ } }
         const videos = scan ? scan.entries.filter((e) => e.video).length : 0;
-        const big = scan && this.sectionsOf(scan).mode !== 'one' && ((scan.map && scan.map.cards.length >= 6) || scan.entries.length >= 6 || (scan.urls || []).length >= 30);
+        const big = isBig(scan);
+        if (scan) {
+          const sec = this.sectionsOf(scan), cards = Math.max((scan.map && scan.map.cards.length) || 0, scan.entries.length);
+          this.log(`Источник ${hostOf(a.url)}: разделов ${sec.mode === 'one' ? 0 : sec.list.length}${sec.mode === 'one' ? '' : ' (' + sec.mode + ')'}, карточек ${cards}, адресов в sitemap ${(scan.urls || []).length}`);
+          if (!big && LEARN_WORDS.test(t.text || '')) t.note = `${hostOf(a.url)}: каталог не узнан (разделов ${sec.mode === 'one' ? 0 : sec.list.length}, карточек ${cards}) — снят как обычный сайт`;
+        }
         if (scan && !gallery && (big || (scan.entries.length >= 6 && (videos >= 4 || GALLERY_WORDS.test(t.text || ''))))) { gallery = { scan, link: a }; continue; }
         rest.push(a);
       }
@@ -122,7 +131,11 @@ module.exports = (H) => {
         tags: ['обучение', palettes ? 'цвет' : 'референсы', host], source: host
       });
       lessons.forEach((l) => this.proposeLesson(t, { title: txt(l.title, 90), text: txt(l.text, 400), tags: [...arr(l.tags).slice(0, 4), palettes ? 'цвет' : 'насмотренность'], shelf: 'lessons', who: 'Куратор' }));
-      t.learn = { summary: txt(v.summary, 600), lessons: lessons.length, cliches: cl.length, what };
+      // куратор советует этюды: названия → карточки с кадрами и замерами
+      const norm = (x) => String(x || '').toLowerCase().split(' · ')[0].replace(/[«»"]/g, '').trim();
+      const refCards = palettes ? [] : this.library.list().filter((c) => c.shelf === 'refs' && c.frames.length && c.data);
+      const etudes = [...new Set(arr(v.etudes).map((x) => { const k = norm(x); const c = k && refCards.find((r) => norm(r.title) === k || norm(r.title).includes(k) || k.includes(norm(r.title))); return c ? c.id : null; }).filter(Boolean))].slice(0, 3);
+      t.learn = { summary: txt(v.summary, 600), lessons: lessons.length, cliches: cl.length, what, etudes };
       t.designNote = txt(v.summary, 1200);
       this.changed();
       return v;
@@ -137,12 +150,17 @@ module.exports = (H) => {
       try { const name = `assets/${base}.thumb.jpg`; fs.copyFileSync(g.frames[0].thumb, path.join(root, 'refs', name)); thumb = 'refs/' + name; } catch (e) { /* без превью */ }
       const list = (x) => arr(x).slice(0, 4).map((y) => '- ' + txt(y, 200)).join('\n');
       const topic = txt(c.topic, 40) || txt(g.category, 40);
+      let data = '';
+      if (g.anatomy) { try { data = `refs/assets/${base}.anatomy.json`; fs.writeFileSync(path.join(root, data), JSON.stringify({ url: g.url, entry: g.entry || '', ...g.anatomy })); } catch (e) { data = ''; } }
+      const meas = g.anatomy ? this.render.anatomyLine(g.anatomy.desk, g.anatomy.phone, g.anatomy.hover) : '';
       const body = [
         c.hook ? '**Приём:** ' + txt(c.hook, 300) : '',
         c.composition ? '**Композиция:** ' + txt(c.composition, 300) : '',
         c.type ? '**Шрифт:** ' + txt(c.type, 240) : '',
         c.motion ? '**Движение:** ' + txt(c.motion, 300) : '',
         c.color ? '**Цвет:** ' + txt(c.color, 240) : '',
+        c.recipe ? '**Рецепт уровня:** ' + txt(c.recipe, 700) : '',
+        meas ? '**Замеры офиса:** ' + txt(meas, 1400) : '',
         arr(c.take).length ? '**Взять:**\n' + list(c.take) : '',
         arr(c.avoid).length ? '**Не копировать:**\n' + list(c.avoid) : '',
         `Источник: ${g.url}${g.entry && g.entry !== g.url ? ' (из каталога ' + g.entry + ')' : ''}${g.category ? ' · ' + g.category : ''}`
@@ -151,7 +169,7 @@ module.exports = (H) => {
       this.library.add('refs', {
         title, body,
         tags: [...new Set([...arr(c.tags).map((x) => txt(x, 30)), topic, 'референс', g.via === 'site' ? 'сайт целиком' : 'первый экран'].filter(Boolean))].slice(0, 8),
-        source: hostOf(g.url), palette: arr(g.palette).slice(0, 5), thumb, frames
+        source: hostOf(g.url), palette: arr(g.palette).slice(0, 5), thumb, frames, data, link: g.url || ''
       });
       return title;
     },

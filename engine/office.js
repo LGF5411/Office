@@ -203,7 +203,8 @@ class Office extends EventEmitter {
         renders: (t.renders || []).map((r) => ({ name: r.name, w: r.w, h: r.h, url: fileUrl(r.thumb), full: r.png, src: fileUrl(r.png), html: r.html || '', frames: (r.frames || []).map((f) => fileUrl(f.file)), tall: r.h > r.w * 1.6, vp: r.vp || 0 })),
         review: t.reviews && t.reviews.length ? t.reviews[t.reviews.length - 1] : null,
         project: t.project || null,
-        learn: t.learn || null, gallery: t.gallery || null, rest: t.rest || null,
+        learn: t.learn || null, gallery: t.gallery || null, rest: t.rest || null, note: t.note || '',
+        etude: t.etude ? { card: t.etude.card || '', rounds: (t.etude.rounds || []).map((r) => ({ round: r.round, score: r.score, sim: r.sim, simP: r.simP, summary: r.summary, gaps: (r.gaps || []).slice(0, 3).map((g) => g.what) })) } : null, src: t.src && t.kind === 'etude' ? { title: t.src.title, url: t.src.url } : null,
         lp: t.lp ? { planned: !!t.lp.planned, goal: t.lp.goal || '', est: t.lp.est || null, host: t.lp.host, mode: t.lp.mode,
           sections: (t.lp.sections || []).map((x) => ({ name: x.name, decision: x.decision || '', take: x.take || 0, got: x.got != null ? x.got : null, why: x.why || '', focus: x.focus || '' })),
           deepN: t.lp.deep.length, deepDone: t.lp.deep.filter((e) => e.state === 'done').length, promoted: t.lp.deep.filter((e) => e.promoted).length,
@@ -213,7 +214,7 @@ class Office extends EventEmitter {
       decisions: S.decisions.map((d) => ({ ...d, thumbs: (d.thumbs || []).map(pubThumb) })),
       projects,
       palettes: this.palettesSnap(),
-      library: this.library.list().map((c) => ({ id: c.id, file: c.file, shelf: c.shelf, title: c.title, tags: c.tags, source: c.source, created: c.created, palette: c.palette, fonts: c.fonts, used: c.used, excerpt: c.excerpt, thumb: fileUrl(c.thumb), off: c.off, who: c.who, home: c.home })),
+      library: this.library.list().map((c) => ({ id: c.id, file: c.file, shelf: c.shelf, title: c.title, tags: c.tags, source: c.source, created: c.created, palette: c.palette, fonts: c.fonts, used: c.used, excerpt: c.excerpt, thumb: fileUrl(c.thumb), off: c.off, who: c.who, home: c.home, nframes: c.frames.length, data: !!c.data })),
       stats: { ...S.stats, budget: cfg.weeklyBudget * 1000 },
       night: { ...S.night, until: cfg.night.until },
       agents: this.agents,
@@ -359,6 +360,7 @@ class Office extends EventEmitter {
       else if (t.kind === 'review') await this.reviewFlow(t);
       else if (t.kind === 'case') await this.caseFlow(t);
       else if (t.kind === 'site') await this.siteFlow(t);
+      else if (t.kind === 'etude') await this.etudeFlow(t);
       else await this.designFlow(t); // design и adapt
     } catch (e) {
       this.onTaskError(t, e);
@@ -575,9 +577,16 @@ class Office extends EventEmitter {
           const f = path.join(t.dir, 'out', path.basename(String(file)));
           if (!fs.existsSync(f)) return text('Нет файла out/' + path.basename(String(file)));
           try {
-            const r = await this.render.renderHtml(f, path.join(t.dir, 'renders'), this.framesOpt(t));
+            const r = await this.render.renderHtml(f, path.join(t.dir, 'renders'), { ...this.framesOpt(t), anatomy: t.kind === 'etude' });
             const story = r.frames && r.frames.length ? `; раскадровка: ${r.frames.map((x) => 'renders/' + path.basename(x.file)).join(', ')}` : (t.kind === 'creator' ? '; анимаций не найдено — в режиме «Творец» движение обязательно' : '');
-            return { content: [{ type: 'text', text: `Финальный кадр renders/${path.basename(r.png)} (${r.w}×${r.h})${story}\nЗамеры офиса: ${measureLine(r.facts)}` }, { type: 'image', data: fs.readFileSync(r.view).toString('base64'), mimeType: 'image/jpeg' }] };
+            const content = [{ type: 'text', text: `Финальный кадр renders/${path.basename(r.png)} (${r.w}×${r.h})${story}\nЗамеры офиса: ${measureLine(r.facts)}` }, { type: 'image', data: fs.readFileSync(r.view).toString('base64'), mimeType: 'image/jpeg' }];
+            if (t.kind === 'etude') {
+              const ph = await this.render.renderPage(f, path.join(t.dir, 'renders'), path.basename(f, '.html') + '-390', { w: 390, h: 844 }, { screens: 1, anatomy: true }).catch(() => null);
+              const diff = this.etudeDiff(t.orig && t.orig.anat, r.anatomy, ph && ph.anatomy);
+              content[0].text += `\nТелефон 390 — вторая картинка.${diff.length ? '\nРасхождения с оригиналом (оригинал → этюд): ' + diff.join('; ') : '\nЧисла близки к оригиналу.'}`;
+              if (ph && ph.screens[0]) content.push({ type: 'image', data: fs.readFileSync(ph.screens[0]).toString('base64'), mimeType: 'image/jpeg' });
+            }
+            return { content };
           } catch (e) { return text('Не получилось снять: ' + e.message); }
         }],
       ['library_search', 'Найти в библиотеке офиса гайды, уроки, рецепты и референсы по словам. Используй, когда нет идей или нужен пример.',
@@ -693,7 +702,7 @@ class Office extends EventEmitter {
 
   // Тормоз расхода на задачу: % недели с начала задачи; при превышении — пауза и вопрос Андрию
   async checkBrake(t, next) {
-    const cap = (+this.cfg.taskCap || 0) * (t.kind === 'creator' ? 2 : t.kind === 'site' ? 5 : 1) * (t.capX || 1); // сайт — целый проект: ×5
+    const cap = (+this.cfg.taskCap || 0) * (t.kind === 'creator' || t.kind === 'etude' ? 2 : t.kind === 'site' ? 5 : 1) * (t.capX || 1); // сайт — целый проект: ×5
     if (!cap || t.run0 == null || !this.conn.ok) return;
     await this.refreshLimits(true);
     const now = this.weekPct();
@@ -881,7 +890,7 @@ class Office extends EventEmitter {
   }
 
   estimates() {
-    const DEF = { learn: 9000, chief: 150000, design: 150000, ideas: 40000, build: 140000, guide: 30000, review: 70000, adapt: 45000, case: 35000, pm: 40000, ux: 130000, ui: 220000, seo: 20000, code: 300000, check: 60000 };
+    const DEF = { learn: 9000, etude: 120000, chief: 150000, design: 150000, ideas: 40000, build: 140000, guide: 30000, review: 70000, adapt: 45000, case: 35000, pm: 40000, ux: 130000, ui: 220000, seo: 20000, code: 300000, check: 60000 };
     const med = (a) => { if (!a.length) return null; const x = [...a].sort((p, q) => p - q); return x[Math.floor(x.length / 2)]; };
     const costs = this.S.costs || [];
     const tok = {};
@@ -1452,5 +1461,6 @@ class Office extends EventEmitter {
 Object.assign(Office.prototype, require('./site')({ issueLines, measureLine, short, parseJson, clamp, plural, HARD }));
 Object.assign(Office.prototype, require('./taste')({ parseJson, short, plural, hostOf }));
 Object.assign(Office.prototype, require('./learn')({ parseJson, short, plural, hostOf }));
+Object.assign(Office.prototype, require('./etude')({ parseJson, short, plural, hostOf }));
 
 module.exports = { Office, unzipTo, copyTree, parseJson };

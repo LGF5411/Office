@@ -317,7 +317,7 @@ module.exports = (H) => {
         const lines = [], images = [];
         batch.forEach(({ e, g }, k) => {
           const fr = g.via === 'site' ? g.frames.slice(0, 4) : g.frames.length > 1 ? [g.frames[0], g.frames[g.frames.length - 1]] : g.frames;
-          lines.push(`Сайт ${k + 1}: «${g.title || 'без названия'}»${e.sec ? ' · раздел: ' + e.sec : ''}${g.via === 'site' ? ' · настоящий сайт ' + hostOf(g.url) : ' · превью из галереи'}. ${g.desc ? 'Описание: ' + txt(g.desc, 200) + '. ' : ''}${e.note ? 'При пролистывании ты отметил: ' + e.note + '. ' : ''}Кадры по порядку: ${fr.map((f) => f.label || 'кадр превью').join(', ')}. Цвета кадров: ${arr(g.palette).join(' ') || '—'}.`);
+          lines.push(`Сайт ${k + 1}: «${g.title || 'без названия'}»${e.sec ? ' · раздел: ' + e.sec : ''}${g.via === 'site' ? ' · настоящий сайт ' + hostOf(g.url) : ' · превью из галереи'}. ${g.desc ? 'Описание: ' + txt(g.desc, 200) + '. ' : ''}${e.note ? 'При пролистывании ты отметил: ' + e.note + '. ' : ''}Кадры по порядку: ${fr.map((f) => f.label || 'кадр превью').join(', ')}. Цвета кадров: ${arr(g.palette).join(' ') || '—'}.${g.anatomy ? '\nЗамеры офиса: ' + this.render.anatomyLine(g.anatomy.desk, g.anatomy.phone, g.anatomy.hover) : ''}`);
           fr.forEach((f) => images.push({ type: 'image/jpeg', data: fs.readFileSync(f.view).toString('base64') }));
         });
         const focus = [...new Set(batch.map(({ e }) => (lp.sections.find((s) => s.name === e.sec) || {}).focus).filter(Boolean))];

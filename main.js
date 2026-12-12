@@ -121,6 +121,8 @@ async function act(type, p) {
     case 'palToggle': return office.palToggle(String(p.id));
     case 'palDelete': return office.palDelete(String(p.id));
     case 'palRefresh': return office.palRefresh();
+    case 'etude': return office.addEtude(String(p.id));
+    case 'etudes': return office.addEtudes(String(p.taskId));
     case 'projectAdd': return office.addProject({ name: p.name, client: p.client, notes: p.notes });
     case 'projectSave': return office.saveProject({ id: String(p.id), name: p.name, client: p.client, notes: p.notes });
     case 'projectRemove': return office.removeProject(String(p.id));

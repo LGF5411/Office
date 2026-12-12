@@ -31,6 +31,28 @@ async function inner(o) {
   const emit = async (text) => { if (o.onEvent) o.onEvent({ kind: 'tool', text }); await sleep(250); if (o.signal && o.signal.aborted) throw Object.assign(new Error('Остановлено'), { code: 'abort' }); };
   const n = (calls.get(o.cwd + sys.slice(0, 20)) || 0) + 1;
   calls.set(o.cwd + sys.slice(0, 20), n);
+  if (/Сейчас этюд/.test(sys)) {
+    await emit('повторяет первый экран');
+    if (!o.resume && (!o.images || o.images.length !== 2)) throw new Error('дизайнеру этюда не дали кадры оригинала: ' + (o.images || []).length);
+    if (!o.resume && !/Замеры оригинала/.test(fs.readFileSync(path.join(o.cwd, 'brief.md'), 'utf8'))) throw new Error('в брифе этюда нет замеров оригинала');
+    if (o.resume && !/Второй заход/.test(o.prompt)) throw new Error('второй заход без замечаний критика');
+    const big = !!o.resume;
+    fs.writeFileSync(path.join(o.cwd, 'out', 'etude.html'), `<!doctype html><html><head><meta charset="utf-8"><meta name="office-size" content="1440x900"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font-family:Arial;background:#F6F1EA;color:#1C1A17}header{height:100vh;display:grid;place-items:center;position:relative;overflow:hidden}h1{font-size:${big ? 64 : 40}px;margin:0}.dot{position:absolute;width:120px;height:120px;border-radius:50%;background:#2F6F6A;left:8%;top:20%;${big ? 'animation:m 1.6s linear forwards' : ''}}@keyframes m{to{transform:translateX(900px)}}@media (max-width:500px){h1{font-size:32px}}</style></head><body><header><div class="dot"></div><h1>studio studio</h1></header></body></html>`);
+    const r = await tool(o, 'render')({ file: 'etude.html' });
+    if (r.content.filter((c) => c.type === 'image').length !== 2 || !/Телефон 390/.test(r.content[0].text)) throw new Error('render этюда не показал ПК и телефон');
+    fs.writeFileSync(path.join(o.cwd, 'mock-etude-render-' + (big ? 2 : 1) + '.txt'), r.content[0].text);
+    return { text: big ? 'Поправил заголовок и движение.' : 'Сделал этюд.', structured: null, ...usage(20000) };
+  }
+  if (/Сравни этюд/.test(sys)) {
+    await emit('сравнивает');
+    if (!o.resume && (o.images || []).length !== 4) throw new Error('критику этюда нужно 4 картинки, а пришло ' + (o.images || []).length);
+    if (o.resume && (o.images || []).length !== 2) throw new Error('во втором заходе критику — только новые 2 картинки');
+    if (!/Сходство композиции/.test(o.prompt) || !/Замеры \(оригинал → этюд\)/.test(o.prompt)) throw new Error('критик этюда без сходства и замеров: ' + o.prompt.slice(0, 300));
+    fs.writeFileSync(path.join(o.cwd, 'mock-etude-critic-' + (o.resume ? 2 : 1) + '.txt'), o.prompt);
+    return { text: '', structured: o.resume
+      ? { score: 8, summary: 'Заголовок и движение на месте; не хватает воздуха над заголовком.', gaps: [{ what: 'воздух', original: 'заголовок по центру с полем 30%', etude: 'чуть выше', why: 'центр держит спокойствие' }], fix: [], lessons: [{ title: 'Движение — одно, но через весь экран', text: 'Один элемент проходит экран за 1,6 с — этого хватает, чтобы первый экран ожил.', tags: ['движение'] }] }
+      : { score: 5, summary: 'Заголовок мелкий, нет движения.', gaps: [{ what: 'заголовок', original: '64 px', etude: '40 px', why: 'крупный заголовок держит экран' }, { what: 'движение', original: 'точка проходит экран за 1,6 с', etude: 'нет', why: 'без движения экран мёртвый' }], fix: ['заголовок 64 px', 'добавь движение точки: translateX 900px за 1,6 с linear'], lessons: [{ title: 'Заголовок первого экрана — в размер оригинала, не меньше', text: 'Шкала задаётся заголовком: 64 против 40 px меняет весь экран.', tags: ['типографика'] }, { title: 'Пустой экран оживляет одно движение', text: 'Без движения первый экран выглядит макетом.', tags: ['движение'] }] }, ...usage(6000) };
+  }
   if (/что из источника изучать/.test(sys)) {
     await emit('решает, что изучать');
     const secs = [...o.prompt.matchAll(/^(\d+)\. (.+?) · (\d+)/gm)].map((m) => ({ n: +m[1], name: m[2].trim(), count: +m[3] }));
@@ -53,18 +75,19 @@ async function inner(o) {
     if (!k || !o.images || o.images.length < k) throw new Error('куратору мало кадров: ' + (o.images || []).length + ' на ' + k);
     if (/uiux/.test(o.cwd) && (!/Тетрадь куратора/.test(o.prompt) || !/настоящий сайт localhost/.test(o.prompt) || o.images.length < k * 3)) throw new Error('куратор без тетради или без кадров настоящего сайта: ' + o.images.length + ' на ' + k);
     if (o.resume) throw new Error('партия должна идти в новой беседе');
+    if (/uiux/.test(o.cwd) && (!/Замеры офиса: шрифты: заголовок «Arial» 64\//.test(o.prompt) || !/наведение: кнопка «Book a call»: фон #1C1A17 → #2F6F6A за 0\.3s ease/i.test(o.prompt))) throw new Error('куратор без замеров или наведения: ' + (/Замеры офиса:[^\n]*/.exec(o.prompt) || [''])[0].slice(0, 600));
     // «устал»: первая партия каталога — одинаковые короткие формулировки; со свежим взглядом — разные
     const tired = /uiux/.test(o.cwd) && !/свежим взглядом/.test(o.prompt) && !global.__mockTired;
     if (tired) global.__mockTired = true;
     const HOOKS = ['крупный кадр продукта и мелкая подпись в углу экрана', 'сетка из трёх колонок с длинной горизонтальной прокруткой', 'тёмный фон и световое пятно, которое следует за курсором', 'типографика на весь экран и одна фотография снизу', 'карточки проектов раскрываются при наведении мышью', 'видео в маске из букв названия студии', 'бумажная текстура и рукописные подписи к работам', 'монохромная палитра с одним кислотным акцентом'];
-    return { text: '', structured: { note: tired ? 'всё похоже' : 'Партия: ' + sites.join(', ') + '. Ново: подача работ через одну деталь.', refs: sites.map((title, i) => ({ n: i + 1, topic: i % 2 ? 'недвижимость' : 'ресторан', tags: ['первый экран', i % 2 ? 'недвижимость' : 'ресторан'], hook: tired ? 'обычный герой' : HOOKS[(global.__mockHook = (global.__mockHook || 0) + 1) % HOOKS.length] + ' — ' + title, composition: 'текст слева, кадр справа', type: 'антиква и гротеск', motion: 'наезд камеры между кадрами', color: 'тёплые нейтрали и один акцент', take: tired ? ['обычный герой'] : ['деталь вместо общего плана'], avoid: ['видео на весь экран без смысла'] })) }, ...usage(8000) };
+    return { text: '', structured: { note: tired ? 'всё похоже' : 'Партия: ' + sites.join(', ') + '. Ново: подача работ через одну деталь.', refs: sites.map((title, i) => ({ n: i + 1, topic: i % 2 ? 'недвижимость' : 'ресторан', tags: ['первый экран', i % 2 ? 'недвижимость' : 'ресторан'], hook: tired ? 'обычный герой' : HOOKS[(global.__mockHook = (global.__mockHook || 0) + 1) % HOOKS.length] + ' — ' + title, composition: 'текст слева, кадр справа', type: 'антиква и гротеск', motion: 'наезд камеры между кадрами', color: 'тёплые нейтрали и один акцент', recipe: 'Заголовок 64/1.0 по центру, поле 8% ширины; одно движение 1,6 с linear через весь экран; кнопка темнеет на наведении за 0,3 с.', take: tired ? ['обычный герой'] : ['деталь вместо общего плана'], avoid: ['видео на весь экран без смысла'] })) }, ...usage(8000) };
   }
   if (/Агенты учатся сами/.test(sys)) {
     await emit('делает выводы');
     const pal = /Материал: палитры/.test(o.prompt);
     const classic = [...o.prompt.matchAll(/^\d+\. (.+?) \((\d+) лайков\)/gm)].find((m) => +m[2] >= 40000);
     fs.writeFileSync(path.join(o.cwd, 'mock-learn-' + (pal ? 'pal' : 'refs') + '.txt'), o.prompt);
-    return { text: '', structured: { summary: pal ? 'Живые палитры держатся на одном тёмном якоре и тёплом светлом нейтральном; заезженные — пять равных насыщенных цветов.' : 'Сильные первые экраны держатся на одном приёме движения и тихом заголовке.', patterns: ['один тёмный якорь', 'тёплый светлый фон'], cliches: pal ? (classic ? [classic[1]] : []) : ['видео-герой на весь экран с белым заголовком по центру'], lessons: [{ title: pal ? 'Тёмный якорь и тёплый нейтральный' : 'Один приём движения на экран', text: pal ? 'Держи палитру на одном тёмном якоре и тёплом светлом нейтральном, остальное — акценты.' : 'На первом экране один главный приём движения, остальное тихо.', tags: [pal ? 'цвет' : 'движение'] }, { title: pal ? 'Не пять равных цветов' : 'Заголовок тише картинки', text: 'Проверка: один цвет главный.', tags: ['цвет'] }], next: 'попробовать в ближайшем баннере' }, ...usage(5000) };
+    return { text: '', structured: { summary: pal ? 'Живые палитры держатся на одном тёмном якоре и тёплом светлом нейтральном; заезженные — пять равных насыщенных цветов.' : 'Сильные первые экраны держатся на одном приёме движения и тихом заголовке.', patterns: ['один тёмный якорь', 'тёплый светлый фон'], cliches: pal ? (classic ? [classic[1]] : []) : ['видео-герой на весь экран с белым заголовком по центру'], lessons: [{ title: pal ? 'Тёмный якорь и тёплый нейтральный' : 'Один приём движения на экран', text: pal ? 'Держи палитру на одном тёмном якоре и тёплом светлом нейтральном, остальное — акценты.' : 'На первом экране один главный приём движения, остальное тихо.', tags: [pal ? 'цвет' : 'движение'] }, { title: pal ? 'Не пять равных цветов' : 'Заголовок тише картинки', text: 'Проверка: один цвет главный.', tags: ['цвет'] }], next: 'попробовать в ближайшем баннере', etudes: pal ? [] : [((/^### (.+)$/m.exec(o.prompt) || [])[1] || '').split(' · ')[0]].filter(Boolean) }, ...usage(5000) };
   }
 
   // ---------- этапы 2–3: сайты ----------

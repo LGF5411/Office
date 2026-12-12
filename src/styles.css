@@ -187,7 +187,7 @@ button:disabled{cursor:default}
 /* Библиотека */
 .libtop{display:flex;align-items:flex-start;gap:12px;margin-bottom:18px}
 .shelves{flex:1;display:flex;flex-wrap:wrap;gap:6px}
-.shelf{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:13px;font-weight:600;transition:background .2s,color .2s}
+.shelf{display:flex;align-items:center;gap:7px;min-height:40px;padding:0 11px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:13px;font-weight:600;transition:background .2s,color .2s}
 .shelf .c{font-weight:700;color:var(--faint)}
 .shelf[aria-pressed="true"]{border-color:transparent;background:var(--t-soft);color:var(--t-text)}
 .shelf[aria-pressed="true"] .c{color:inherit}
@@ -495,3 +495,6 @@ button:disabled{cursor:default}
 .lplan .lf span{display:inline-flex;align-items:center;gap:6px}
 .lplan details ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;line-height:1.6}
 .lplan details li{margin:3px 0}
+.tnote{display:flex;align-items:flex-start;gap:8px;margin:10px 0 0;font-size:12.5px;line-height:1.5;color:var(--peach-text)}
+.tnote .i{flex:none;margin-top:2px}
+.shelf.arch{padding:0 10px;gap:6px}

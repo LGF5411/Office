@@ -2,7 +2,7 @@
 // Рендер макетов HTML → PNG и снимки сайтов для куратора. Работает в скрытом окне (offscreen).
 const fs = require('fs');
 const path = require('path');
-const { BrowserWindow, session, nativeImage } = require('electron');
+const { app, BrowserWindow, session, nativeImage } = require('electron');
 const { ensureDir } = require('./util');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -17,14 +17,37 @@ function sizeOf(html) {
 }
 
 let captureReady = false;
+// Обычный браузер, а не «agent-office/… Electron/…»: с таким агентом часть сайтов (защита от ботов) отдаёт заглушку
+const browserUA = () => String(app.userAgentFallback || '').replace(/\s*(Electron|agent-office)\/\S+/gi, '');
 function captureSession() {
   const s = session.fromPartition('office-capture');
   if (!captureReady) {
     captureReady = true;
     s.setPermissionRequestHandler((wc, perm, cb) => cb(false));
     s.on('will-download', (e, item) => item.cancel());
+    try { if (browserUA()) s.setUserAgent(browserUA()); } catch (e) { /* остаётся агент по умолчанию */ }
   }
   return s;
+}
+// Открыть страницу как браузер: переходы внутри того же сайта разрешены (проверка «Just a moment…», язык, перезагрузка),
+// на чужие сайты — нет; страницу проверки ждём, пока она сама не пропустит (до 20 с)
+const GATE = /just a moment|checking your browser|attention required|verify you are human|one more step|enable javascript and cookies|проверка браузера|подождите, идёт проверка/i;
+async function arrive(win, url, opts) {
+  const wc = win.webContents;
+  let origin = '';
+  try { origin = new URL(url).origin; } catch (e) { /* не адрес */ }
+  if (!win.__arrive) {
+    win.__arrive = true;
+    wc.on('will-navigate', (e, u) => { try { if (new URL(u).origin !== win.__origin) e.preventDefault(); } catch (er) { e.preventDefault(); } });
+  }
+  win.__origin = origin;
+  await Promise.race([win.loadURL(url, opts), sleep(25000)]);
+  for (let i = 0; i < 20; i++) {
+    const t = await Promise.race([wc.executeJavaScript('document.title + " " + (document.body ? document.body.innerText.slice(0, 400) : "")', true), sleep(3000).then(() => '')]).catch(() => '');
+    if (!GATE.test(t)) return i > 0;
+    await sleep(1000);
+  }
+  return true;
 }
 
 function makeWin(w, h, ses) {
@@ -126,7 +149,8 @@ function renderHtml(file, outDir, opts = {}) {
       if (facts && facts.colors) facts.colors = palette(facts.colors);
       const img = await grab(win, w, h);
       if (!img || img.isEmpty()) throw new Error('Не получилось снять макет ' + path.basename(file));
-      return { ...saveViews(img, base), frames, html: file, anims, facts };
+      const anat = opts.anatomy ? await anatomy(win.webContents) : null;
+      return { ...saveViews(img, base), frames, html: file, anims, facts, anatomy: anat };
     } finally { if (!win.isDestroyed()) win.destroy(); }
   });
 }
@@ -398,6 +422,7 @@ function renderPage(file, outDir, name, vp, opts = {}) {
       await finishAnims(wc);
       const facts = (await Promise.race([wc.executeJavaScript(JS_AUDIT(mobile), true), sleep(8000).then(() => null)]).catch(() => null)) || {};
       if (facts.m && facts.m.colors) { facts.m.colors = palette(facts.m.colors); facts.colors = facts.m.colors; }
+      const anat = opts.anatomy ? await anatomy(wc) : null;
       height = clamp(await wc.executeJavaScript('Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)', true).catch(() => H), H, MAX_PAGE_H);
       let img = null;
       try {
@@ -418,7 +443,7 @@ function renderPage(file, outDir, name, vp, opts = {}) {
         screens.push(f);
       }
       fs.writeFileSync(base + '.thumb.jpg', fitImg(img.crop({ x: 0, y: 0, width: size.width, height: Math.min(H, size.height) }), 480).toJPEG(82));
-      return { png: base + '.png', thumb: base + '.thumb.jpg', view: screens[0] || base + '.thumb.jpg', screens, w: size.width, h: size.height, html: file, facts, errors, anims: facts.anims || 0 };
+      return { png: base + '.png', thumb: base + '.thumb.jpg', view: screens[0] || base + '.thumb.jpg', screens, w: size.width, h: size.height, html: file, facts, errors, anims: facts.anims || 0, anatomy: anat };
     } finally { if (!win.isDestroyed()) win.destroy(); }
   });
 }
@@ -465,9 +490,8 @@ function scanSource(url) {
     const win = makeWin(W, H, captureSession());
     try {
       const wc = win.webContents;
-      wc.on('will-navigate', (e) => e.preventDefault());
       win.setContentSize(W, H);
-      await Promise.race([win.loadURL(url), sleep(25000)]);
+      await arrive(win, url);
       await settle(wc, 1200);
       for (let i = 0; i < 8; i++) { await wc.executeJavaScript('window.scrollBy(0, innerHeight); true', true).catch(() => {}); await sleep(400); }
       await wc.executeJavaScript("(() => { const b = Array.from(document.querySelectorAll('button')).find((x) => /load more|показать ещё|больше/i.test(x.innerText || '') && x.offsetParent); if (b) b.click(); return true; })()", true).catch(() => {});
@@ -522,11 +546,10 @@ function galleryEntry(entry, outDir, name) {
     const win = makeWin(W, H, captureSession());
     try {
       const wc = win.webContents;
-      wc.on('will-navigate', (e) => e.preventDefault());
       win.setContentSize(W, H);
       let info = { title: (entry.lines || [])[0] || '', desc: '', video: entry.video || '', image: entry.image || '', category: (entry.lines || [])[1] || '' };
       if (!info.video || !info.category) {
-        await Promise.race([win.loadURL(entry.url), sleep(25000)]);
+        await arrive(win, entry.url);
         await settle(wc, 900);
         const got = (await Promise.race([wc.executeJavaScript(JS_ENTRY, true), sleep(8000).then(() => null)]).catch(() => null)) || {};
         info = { title: info.title || got.title || '', desc: got.desc || '', video: info.video || got.video || '', image: info.image || got.image || '', category: info.category || got.category || '' };
@@ -660,10 +683,9 @@ function listEntries(url, pages = 2) {
     const out = [], seen = new Set();
     try {
       const wc = win.webContents;
-      wc.on('will-navigate', (e) => e.preventDefault());
       let next = url;
       for (let i = 0; i < pages && next; i++) {
-        await Promise.race([win.loadURL(next), sleep(25000)]);
+        await arrive(win, next);
         await settle(wc, 600);
         for (let k = 0; k < 4; k++) { await wc.executeJavaScript('window.scrollBy(0, innerHeight); true', true).catch(() => {}); await sleep(250); }
         const m = (await Promise.race([wc.executeJavaScript(JS_MAP, true), sleep(15000).then(() => null)]).catch(() => null)) || { cards: [], next: '' };
@@ -695,8 +717,7 @@ function entryInfo(url) {
   return serial(async () => {
     const win = makeWin(1440, 900, captureSession());
     try {
-      win.webContents.on('will-navigate', (e) => e.preventDefault());
-      await Promise.race([win.loadURL(url), sleep(25000)]);
+      await arrive(win, url);
       await settle(win.webContents, 500);
       return (await Promise.race([win.webContents.executeJavaScript(JS_ENTRY2, true), sleep(10000).then(() => null)]).catch(() => null)) || {};
     } finally { if (!win.isDestroyed()) win.destroy(); }
@@ -750,28 +771,29 @@ function differs(a, b) {
 function siteFrames(url, outDir, name) {
   return serial(async () => {
     ensureDir(outDir);
-    const frames = [];
+    const frames = [], anat = { desk: null, phone: null, hover: [] };
     let info = {};
     const save = (img, i, label, w) => { const base = path.join(outDir, `${name}-${i}`); fs.writeFileSync(base + '.jpg', fitImg(img, w).toJPEG(82)); fs.writeFileSync(base + '.thumb.jpg', fitImg(img, 480).toJPEG(78)); frames.push({ view: base + '.jpg', thumb: base + '.thumb.jpg', label }); };
     for (const p of [{ w: 1440, h: 900 }, { w: 390, h: 844, mobile: true }]) {
       const win = makeWin(p.w, p.h, captureSession());
       try {
         const wc = win.webContents;
-        wc.on('will-navigate', (e, u) => { if (!/^https?:/i.test(u)) e.preventDefault(); });
         win.setContentSize(p.w, p.h);
-        const ua = p.mobile ? PHONE_UA : wc.getUserAgent().replace(/\s*(Electron|agent-office)\/\S+/gi, '');
-        await Promise.race([win.loadURL(url, { userAgent: ua }), sleep(25000)]);
+        await arrive(win, url, { userAgent: p.mobile ? PHONE_UA : browserUA() || undefined });
+        await wc.insertCSS('html::-webkit-scrollbar,body::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}html,body{scrollbar-width:none!important}').catch(() => {}); // полоса прокрутки — не часть дизайна
         await settle(wc, p.mobile ? 1800 : 300);
         await consent(wc);
         await sleep(250);
         const a = await grab(win, p.w, p.h);
         if (!a || a.isEmpty()) continue;
-        if (p.mobile) { save(a, 4, 'телефон 390', 844); continue; }
+        if (p.mobile) { save(a, 4, 'телефон 390', 844); anat.phone = await anatomy(wc); continue; }
         save(a, 1, 'первый экран', 1440);
-        await sleep(2000);
+        anat.desk = await anatomy(wc); // сразу после загрузки — пока видны анимации появления
+        await sleep(1700);
         await consent(wc);
         const b = await grab(win, p.w, p.h);
         if (b && !b.isEmpty() && differs(a, b)) save(b, 2, 'первый экран через 2 с', 1440);
+        anat.hover = await hoverProbe(win, p.w, p.h);
         info = (await Promise.race([wc.executeJavaScript(JS_INFO, true), sleep(8000).then(() => null)]).catch(() => null)) || {};
         if ((info.height || 0) > p.h * 1.6) {
           await wc.executeJavaScript(`window.scrollTo(0, ${Math.round(((info.height || 0) - p.h) * 0.45)}); true`, true).catch(() => {});
@@ -781,9 +803,228 @@ function siteFrames(url, outDir, name) {
         }
       } catch (e) { /* сайт не открылся в этом размере — снимаем, что вышло */ } finally { if (!win.isDestroyed()) win.destroy(); }
     }
-    return { url, title: info.title || '', desc: info.desc || '', fonts: info.fonts || [], heads: info.heads || [], frames, palette: palette(info.colors || []).slice(0, 6).map((c) => c.hex) };
+    return { url, title: info.title || '', desc: info.desc || '', fonts: info.fonts || [], heads: info.heads || [], frames, palette: palette(info.colors || []).slice(0, 6).map((c) => c.hex), anatomy: anat.desk ? anat : null };
+  });
+}
+
+// ---------- 0.9: разбор устройства (замеры чужого сайта), проба наведения, сравнение этюда с оригиналом ----------
+// Функции выполняются на странице: ни одной ссылки наружу, только DOM
+function anatomyFn() {
+  const W = innerWidth, H = innerHeight;
+  const vis = (el) => { const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.05; };
+  const fam = (f) => String(f || '').split(',')[0].replace(/["']/g, '').trim();
+  const r4 = (v) => Math.round(v / 4) * 4;
+  const hist = (arr) => { const m = new Map(); arr.forEach((v) => m.set(v, (m.get(v) || 0) + 1)); return [...m.entries()].sort((a, b) => b[1] - a[1]); };
+  const T = [], boxes = [];
+  let n = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    if (++n > 9000) break;
+    if (/^(script|style|noscript|svg|path|iframe|source|template|br|meta|link)$/i.test(el.tagName) || !vis(el)) continue;
+    boxes.push(el);
+    if (/^(canvas|video|img)$/i.test(el.tagName)) continue;
+    let own = '';
+    for (const c of el.childNodes) if (c.nodeType === 3) own += c.textContent;
+    own = own.replace(/\s+/g, ' ').trim();
+    if (own.length < 2) continue;
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect(), fs = parseFloat(cs.fontSize) || 16;
+    T.push({ tag: el.tagName.toLowerCase(), fs: Math.round(fs), lh: cs.lineHeight === 'normal' ? 1.2 : Math.round(parseFloat(cs.lineHeight) / fs * 100) / 100, fw: parseInt(cs.fontWeight, 10) || 400, ls: cs.letterSpacing === 'normal' ? 0 : Math.round(parseFloat(cs.letterSpacing) / fs * 1000) / 1000, fam: fam(cs.fontFamily), up: cs.textTransform === 'uppercase', len: own.length, top: Math.round(r.top + scrollY), left: Math.round(r.left), w: Math.round(r.width) });
+  }
+  const bySize = new Map(); T.forEach((t) => bySize.set(t.fs, (bySize.get(t.fs) || 0) + t.len));
+  const scale = [...bySize.entries()].filter(([, l]) => l >= 6).map(([s]) => s).sort((a, b) => b - a).slice(0, 9);
+  const bodyFs = [...bySize.entries()].filter(([s]) => s <= 22).sort((a, b) => b[1] - a[1])[0];
+  const bodyT = bodyFs ? T.filter((t) => t.fs === bodyFs[0]).sort((a, b) => b.len - a.len)[0] : null;
+  const first = T.filter((t) => t.top < H * 1.1);
+  const heroT = (first.length ? first : T).slice().sort((a, b) => b.fs - a.fs || b.len - a.len)[0] || null;
+  const famLen = new Map(); T.forEach((t) => famLen.set(t.fam, (famLen.get(t.fam) || 0) + t.len));
+  const total = T.reduce((a, t) => a + t.len, 0) || 1;
+  const fams = [...famLen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f, l]) => ({ f, share: Math.round(l / total * 100) }));
+  const wide = T.filter((t) => t.w >= Math.min(240, W * 0.5) && t.top < H * 3);
+  const edge = wide.length ? { left: Math.max(0, Math.min(...wide.map((t) => t.left))), common: hist(wide.map((t) => r4(t.left))).slice(0, 3).map(([v]) => v) } : null;
+  const ps = T.filter((t) => t.tag === 'p' && t.len > 60);
+  const measure = ps.length ? Math.max(...ps.map((t) => t.w)) : null;
+  const chars = ps.length ? Math.round(Math.max(...ps.map((t) => t.w / (t.fs * 0.5)))) : null;
+  const css = boxes.slice(0, 4000).map((el) => [el, getComputedStyle(el)]);
+  const maxw = hist(css.map(([, cs]) => cs.maxWidth).filter((v) => /px$/.test(v)).map((v) => Math.round(parseFloat(v))).filter((v) => v >= 600 && v <= 2400)).slice(0, 2).map(([v]) => v);
+  const root = document.querySelector('main') || document.body;
+  const secs = Array.from(root.children).filter((el) => vis(el) && el.getBoundingClientRect().height >= 200);
+  const pads = []; secs.forEach((el) => { const cs = getComputedStyle(el); [cs.paddingTop, cs.paddingBottom].forEach((v) => { const p = Math.round(parseFloat(v)); if (p >= 16) pads.push(r4(p)); }); });
+  const gaps = []; css.forEach(([, cs]) => [cs.marginTop, cs.marginBottom, cs.rowGap, cs.columnGap].forEach((v) => { const p = Math.round(parseFloat(v)); if (p >= 4 && p <= 400) gaps.push(p); }));
+  const unit = gaps.length ? (gaps.filter((v) => v % 8 === 0).length / gaps.length > 0.6 ? 8 : gaps.filter((v) => v % 4 === 0).length / gaps.length > 0.6 ? 4 : 0) : 0;
+  const cols = hist(css.filter(([, cs]) => cs.display === 'grid').map(([, cs]) => cs.gridTemplateColumns.split(' ').filter((x) => /px$/.test(x)).length).filter((c) => c >= 2)).slice(0, 3).map(([v]) => v);
+  const radii = []; let blocks = 0, shadows = 0, pills = 0;
+  css.forEach(([el, cs]) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 24) return;
+    const bg = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent', bd = cs.borderTopStyle !== 'none' && parseFloat(cs.borderTopWidth) > 0;
+    if (!bg && !bd) return;
+    blocks++;
+    const rad = parseFloat(cs.borderTopLeftRadius) || 0;
+    if (rad > 0 && rad >= r.height / 2 - 1) pills++; else radii.push(Math.round(rad));
+    if (cs.boxShadow && cs.boxShadow !== 'none') shadows++;
+  });
+  let media = 0;
+  document.querySelectorAll('img, video, canvas, picture').forEach((el) => { const r = el.getBoundingClientRect(); if (!vis(el) || r.bottom <= 0 || r.top >= H) return; const w = Math.max(0, Math.min(r.right, W) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom, H) - Math.max(r.top, 0)); media += w * h; });
+  let anims = [];
+  try {
+    anims = (document.getAnimations ? document.getAnimations() : []).slice(0, 200).map((a) => {
+      const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : {};
+      let props = [];
+      try { props = [...new Set((a.effect.getKeyframes() || []).flatMap((k) => Object.keys(k).filter((p) => !['offset', 'computedOffset', 'easing', 'composite'].includes(p))))]; } catch (e) { /* без ключевых кадров */ }
+      const kind = a.constructor && a.constructor.name === 'CSSTransition' ? 'переход' : a.constructor && a.constructor.name === 'CSSAnimation' ? 'css' : 'js';
+      return `${kind}|${Math.round(t.duration || 0)}|${(a.effect && a.effect.getTiming && a.effect.getTiming().easing) || 'linear'}|${props.slice(0, 3).join('+')}|${t.iterations === Infinity ? '∞' : t.iterations || 1}`;
+    });
+  } catch (e) { anims = []; }
+  const animG = hist(anims).slice(0, 5).map(([k, c]) => { const [kind, d, e, p, it] = k.split('|'); return { kind, d: +d, e, p, it, n: c }; });
+  const trans = hist(Array.from(document.querySelectorAll('a, button, [role=button]')).filter(vis).slice(0, 150).map((el) => { const cs = getComputedStyle(el), d = cs.transitionDuration.split(',')[0].trim(); return parseFloat(d) > 0 ? `${d}|${cs.transitionTimingFunction.split(/,(?![^(]*\))/)[0].trim()}|${cs.transitionProperty.split(',')[0].trim()}` : ''; }).filter(Boolean)).slice(0, 3).map(([k, c]) => { const [d, e, p] = k.split('|'); return { d, e, p, n: c }; });
+  const res = (performance.getEntriesByType ? performance.getEntriesByType('resource') : []).map((r) => r.name.toLowerCase());
+  const has = (re) => res.some((u) => re.test(u));
+  const libs = [];
+  if (window.gsap || has(/gsap/)) libs.push('GSAP');
+  if (window.ScrollTrigger || has(/scrolltrigger/)) libs.push('ScrollTrigger');
+  if (window.Lenis || window.lenis || has(/lenis/)) libs.push('Lenis');
+  if (window.LocomotiveScroll || has(/locomotive/)) libs.push('Locomotive Scroll');
+  if (window.THREE || has(/three(\.module)?(\.min)?\.js/)) libs.push('Three.js');
+  if (window.lottie || window.bodymovin || has(/lottie/)) libs.push('Lottie');
+  if (window.Swiper || has(/swiper/)) libs.push('Swiper');
+  if (window.barba || has(/barba/)) libs.push('Barba');
+  if (window.SplitType || has(/split-?type|splitting/)) libs.push('SplitType');
+  if (document.querySelector('spline-viewer') || has(/spline/)) libs.push('Spline');
+  if (document.querySelector('[data-framer-name],[data-framer-component-type]') || has(/framerusercontent/)) libs.push('Framer');
+  if (window.Webflow || document.documentElement.hasAttribute('data-wf-page')) libs.push('Webflow');
+  return {
+    w: W, fams, scale, up: Math.round(T.filter((t) => t.up).reduce((a, t) => a + t.len, 0) / total * 100),
+    body: bodyT && { fs: bodyT.fs, lh: bodyT.lh, fw: bodyT.fw, fam: bodyT.fam }, hero: heroT && { fs: heroT.fs, lh: heroT.lh, fw: heroT.fw, ls: heroT.ls, fam: heroT.fam, up: heroT.up },
+    edge, measure, chars, maxw, rhythm: hist(pads).slice(0, 4).map(([v]) => v), steps: hist(gaps.map(r4)).slice(0, 6).map(([v]) => v), unit, cols,
+    radius: hist(radii).slice(0, 3).map(([v, c]) => ({ v, share: Math.round(c / Math.max(1, blocks) * 100) })), pills: Math.round(pills / Math.max(1, blocks) * 100), shadows: Math.round(shadows / Math.max(1, blocks) * 100),
+    media: Math.round(media / (W * H) * 100), anims: animG, nAnims: anims.length, trans, libs,
+    sticky: css.filter(([, cs]) => cs.position === 'sticky').length, scrollCss: css.filter(([, cs]) => cs.animationTimeline && !/^(auto|none)$/.test(cs.animationTimeline)).length,
+    video: document.querySelectorAll('video').length, canvas: Array.from(document.querySelectorAll('canvas')).filter((c) => c.getBoundingClientRect().width >= 200).length,
+    screens: Math.round(document.documentElement.scrollHeight / H * 10) / 10
+  };
+}
+const JS_ANATOMY = '(' + anatomyFn.toString() + ')()';
+const anatomy = (wc) => Promise.race([wc.executeJavaScript(JS_ANATOMY, true), sleep(10000).then(() => null)]).catch(() => null);
+
+// Наведение: кнопка, карточка с картинкой, ссылка на первом экране → что меняется и за сколько
+function hoverPickFn() {
+  const H = innerHeight;
+  const vis = (el) => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return r.width >= 30 && r.height >= 18 && r.width <= 760 && r.height <= 520 && r.top >= 0 && r.bottom <= H && cs.visibility !== 'hidden' && +cs.opacity > 0.1; };
+  const snap = (el) => { const cs = getComputedStyle(el), img = el.querySelector('img'); return { c: cs.color, bg: cs.backgroundColor, bd: cs.borderTopColor, tf: cs.transform, sh: cs.boxShadow, op: cs.opacity, td: cs.textDecorationLine, ft: cs.filter, img: img ? getComputedStyle(img).transform : '' }; };
+  const all = Array.from(document.querySelectorAll('a[href], button, [role=button]')).filter(vis);
+  const isBtn = (el) => { const cs = getComputedStyle(el); return el.tagName === 'BUTTON' || (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') || (cs.borderTopStyle !== 'none' && parseFloat(cs.borderTopWidth) > 0); };
+  const picks = [];
+  const btn = all.find(isBtn); if (btn) picks.push(['кнопка', btn]);
+  const card = all.find((el) => el.querySelector('img') && el !== btn); if (card) picks.push(['карточка', card]);
+  const link = all.find((el) => !picks.some(([, x]) => x === el) && !el.querySelector('img') && (el.innerText || '').trim().length > 1 && (el.innerText || '').trim().length < 30); if (link) picks.push(['ссылка', link]);
+  return picks.map(([kind, el], i) => { el.setAttribute('data-office-hover', String(i)); const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return { i, kind, label: (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 30), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), dur: cs.transitionDuration.split(',')[0].trim(), ease: cs.transitionTimingFunction.split(/,(?![^(]*\))/)[0].trim(), before: snap(el) }; });
+}
+function hoverReadFn(i) {
+  const el = document.querySelector('[data-office-hover="' + i + '"]');
+  if (!el) return null;
+  const cs = getComputedStyle(el), img = el.querySelector('img');
+  return { c: cs.color, bg: cs.backgroundColor, bd: cs.borderTopColor, tf: cs.transform, sh: cs.boxShadow, op: cs.opacity, td: cs.textDecorationLine, ft: cs.filter, img: img ? getComputedStyle(img).transform : '' };
+}
+const HOVER_NAMES = { c: 'цвет текста', bg: 'фон', bd: 'рамка', tf: 'сдвиг/масштаб', sh: 'тень', op: 'прозрачность', td: 'подчёркивание', ft: 'фильтр', img: 'картинка внутри' };
+const showVal = (k, v) => (/^(c|bg|bd)$/.test(k) && /^rgba?\(/.test(v) ? (/,\s*0\)$/.test(v) ? 'прозрачный' : toHex(v)) : v === 'none' ? 'нет' : String(v).slice(0, 48));
+async function hoverProbe(win, W, H) {
+  const wc = win.webContents;
+  const picks = (await Promise.race([wc.executeJavaScript('(' + hoverPickFn.toString() + ')()', true), sleep(5000).then(() => null)]).catch(() => null)) || [];
+  const out = [];
+  for (const p of picks) {
+    try {
+      wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+      await sleep(Math.min(1200, (parseFloat(p.dur) || 0) * (/ms$/.test(p.dur) ? 1 : 1000) + 350));
+      const after = await Promise.race([wc.executeJavaScript('(' + hoverReadFn.toString() + ')(' + p.i + ')', true), sleep(3000).then(() => null)]).catch(() => null);
+      if (!after) continue;
+      const ch = Object.keys(HOVER_NAMES).filter((k) => after[k] !== p.before[k]).map((k) => `${HOVER_NAMES[k]} ${showVal(k, p.before[k])} → ${showVal(k, after[k])}`);
+      if (ch.length) out.push(`${p.kind}${p.label ? ' «' + p.label + '»' : ''}: ${ch.slice(0, 3).join(', ')}${parseFloat(p.dur) > 0 ? ` за ${p.dur} ${p.ease}` : ' сразу'}`);
+      else out.push(`${p.kind}${p.label ? ' «' + p.label + '»' : ''}: при наведении не меняется`);
+    } catch (e) { /* пропускаем элемент */ }
+  }
+  try { wc.sendInputEvent({ type: 'mouseMove', x: 2, y: H - 2 }); } catch (e) { /* окно закрыто */ }
+  await sleep(200);
+  return out;
+}
+
+// Строка замеров для куратора, критика и карточки
+function anatomyLine(a, p, hov) {
+  if (!a) return '';
+  const f = (x) => (x ? `«${x.fam}» ${x.fs}/${x.lh}${x.fw && x.fw !== 400 ? ', ' + x.fw : ''}${x.ls ? ', ' + x.ls + 'em' : ''}${x.up ? ', капс' : ''}` : '—');
+  const parts = [`шрифты: заголовок ${f(a.hero)}; текст ${f(a.body)}${a.fams.length > 2 ? '; ещё ' + a.fams.slice(2).map((x) => x.f).join(', ') : ''}`];
+  if (a.scale.length) parts.push('шкала: ' + a.scale.join(' · ') + (p && p.scale && p.scale.length ? ` (телефон ${p.scale.slice(0, 5).join(' · ')})` : ''));
+  if (a.edge) parts.push(`поле слева ${a.edge.left} px${p && p.edge ? ` (телефон ${p.edge.left})` : ''}`);
+  if (a.maxw.length) parts.push('контейнер ' + a.maxw.join(' / ') + ' px');
+  if (a.measure) parts.push(`ширина абзаца ${a.measure} px (~${a.chars} знаков)`);
+  if (a.rhythm.length) parts.push('отступы секций ' + a.rhythm.join(' / ') + ' px');
+  if (a.steps.length) parts.push('шаги ' + a.steps.join(' / ') + (a.unit ? ` (кратно ${a.unit})` : ''));
+  if (a.cols.length) parts.push('сетка ' + a.cols.join(' / ') + ' колонки');
+  parts.push(`радиусы ${a.radius.map((r) => r.v + ' px ' + r.share + '%').join(', ') || 'нет'}${a.pills ? `, «таблетки» ${a.pills}%` : ''}; тени ${a.shadows}%`);
+  parts.push(`медиа на первом экране ${a.media}%; длина ${a.screens} экрана`);
+  const mv = [];
+  if (a.libs.length) mv.push(a.libs.join(', '));
+  if (a.anims.length) mv.push(a.anims.slice(0, 3).map((x) => `${x.kind} ${x.p || ''} ${x.d} мс ${x.e}${x.it === '∞' ? ' по кругу' : ''}${x.n > 1 ? ' ×' + x.n : ''}`.replace(/\s+/g, ' ')).join('; '));
+  if (a.trans.length) mv.push('переходы ' + a.trans.map((x) => `${x.p} ${x.d} ${x.e}`).join('; '));
+  if (a.sticky) mv.push('липких блоков ' + a.sticky);
+  if (a.scrollCss) mv.push('анимаций по прокрутке (CSS) ' + a.scrollCss);
+  if (a.video || a.canvas) mv.push(`видео ${a.video}, canvas ${a.canvas}`);
+  parts.push('движение: ' + (mv.join('; ') || 'почти нет'));
+  if (hov && hov.length) parts.push('наведение: ' + hov.join('; '));
+  return parts.join('. ') + '.';
+}
+
+// Сходство композиции двух снимков (этюд и оригинал): корреляция яркости + разница по 9 зонам
+const ZONES = ['верх слева', 'верх по центру', 'верх справа', 'середина слева', 'центр', 'середина справа', 'низ слева', 'низ по центру', 'низ справа'];
+function compareShots(fa, fb) {
+  try {
+    const A = nativeImage.createFromPath(fa), B = nativeImage.createFromPath(fb);
+    if (A.isEmpty() || B.isEmpty()) return null;
+    const w = 120, h = Math.round(w * A.getSize().height / A.getSize().width);
+    const a = A.resize({ width: w, height: h }).toBitmap(), b = B.resize({ width: w, height: h }).toBitmap();
+    const ga = [], gb = [], zone = Array(9).fill(0), zn = Array(9).fill(0);
+    let mad = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const ya = 0.299 * a[i + 2] + 0.587 * a[i + 1] + 0.114 * a[i], yb = 0.299 * b[i + 2] + 0.587 * b[i + 1] + 0.114 * b[i];
+      ga.push(ya); gb.push(yb);
+      const d = (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3;
+      mad += d;
+      const z = Math.min(2, Math.floor(y / h * 3)) * 3 + Math.min(2, Math.floor(x / w * 3));
+      zone[z] += d; zn[z]++;
+    }
+    const N = ga.length, ma = ga.reduce((s, v) => s + v, 0) / N, mb = gb.reduce((s, v) => s + v, 0) / N;
+    let cov = 0, va = 0, vb = 0;
+    for (let i = 0; i < N; i++) { cov += (ga[i] - ma) * (gb[i] - mb); va += (ga[i] - ma) ** 2; vb += (gb[i] - mb) ** 2; }
+    const corr = va && vb ? cov / Math.sqrt(va * vb) : 0;
+    mad /= N;
+    const sim = Math.round(100 * (0.6 * Math.max(0, corr) + 0.4 * Math.max(0, 1 - mad / 128)));
+    const zones = zone.map((s, i) => ({ name: ZONES[i], d: Math.round(s / Math.max(1, zn[i])) })).sort((p, q) => q.d - p.d);
+    return { sim, worst: zones.slice(0, 3).filter((z) => z.d > 18).map((z) => z.name) };
+  } catch (e) { return null; }
+}
+
+// Оригинал и этюд рядом: ПК сверху, телефоны снизу — один JPEG для карточки и интерфейса
+function compose(pairs, file) {
+  return serial(async () => {
+    const W = 1440, esc = (x) => String(x || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const url = (f) => 'file:///' + String(f).replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:');
+    const page = file.replace(/\.jpg$/i, '') + '.compose.html';
+    const row = (p) => `<div class="row ${p.phone ? 'ph' : ''}">${[[p.left, p.l], [p.right, p.r]].map(([f, l]) => `<figure><img src="${url(f)}" alt=""><figcaption>${esc(l)}</figcaption></figure>`).join('')}</div>`;
+    fs.writeFileSync(page, `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#EEEBF3;font:15px/1.3 Arial,sans-serif;color:#1d1b24;width:${W}px}.row{display:flex;gap:24px;padding:20px 24px 0;justify-content:center}figure{margin:0}img{display:block;width:684px;height:auto;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.15)}.ph img{width:240px}figcaption{padding:8px 2px 4px}</style></head><body>${pairs.map(row).join('')}<div style="height:16px"></div></body></html>`);
+    const win = makeWin(W, 900, captureSession());
+    try {
+      await Promise.race([win.loadFile(page), sleep(15000)]);
+      await settle(win.webContents, 200);
+      const H = Math.min(2400, await win.webContents.executeJavaScript('document.documentElement.scrollHeight', true).catch(() => 900));
+      win.setContentSize(W, H);
+      await sleep(300);
+      const img = await grab(win, W, H);
+      if (!img || img.isEmpty()) return null;
+      fs.writeFileSync(file, img.toJPEG(84));
+      fs.writeFileSync(file.replace(/\.jpg$/i, '.thumb.jpg'), fitImg(img, 640).toJPEG(80));
+      return file;
+    } finally { if (!win.isDestroyed()) win.destroy(); try { fs.unlinkSync(page); } catch (e) { /* нет файла */ } }
   });
 }
 
 module.exports = {
-  toPng, renderHtml, renderPage, captureSite, auditSite, imageFit, sizeOf, toHex, palette, scanSource, galleryEntry, listEntries, entryInfo, contactSheet, siteFrames };
+  toPng, renderHtml, renderPage, captureSite, auditSite, imageFit, sizeOf, toHex, palette, scanSource, galleryEntry, listEntries, entryInfo, contactSheet, siteFrames, anatomyLine, compareShots, compose };

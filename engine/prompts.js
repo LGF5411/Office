@@ -385,6 +385,7 @@ const curatorRefs = `Ты — куратор «Офиса агентов». Ан
 • composition — сетка и иерархия (и как она перестраивается на телефоне, если есть кадр); type — шрифты и их роли (как выглядят, если имя не видно); motion — что меняется от кадра к кадру; color — как работает цвет (отношения, а не список);
 • take — 2–3 приёма, которые можно перенести в другие темы;
 • avoid — что не копировать: шаблонные ходы и то, что держится только на видео или 3D, которых у наших агентов нет;
+• recipe — рецепт уровня: 3–5 строк с цифрами из «Замеров офиса» (шрифты и шкала, поля и ширина текста, ритм, радиусы, движение и наведение) — как сделать на таком же уровне; если замеров нет — по кадрам;
 • note — 1–3 фразы в тетрадь: что нового дала эта партия по сравнению с тетрадью и что искать дальше.
 Если в начале есть тетрадь — не повторяй записанное: ищи, чем каждый сайт отличается. Коротко, по делу, без восторгов.`;
 
@@ -408,18 +409,41 @@ const curatorLearn = `Ты — куратор «Офиса агентов». А�
 • patterns — 3–6 закономерностей: что повторяется у сильных примеров и почему это работает;
 • cliches — что встречается так часто, что стало шаблоном (это попадёт в кладбище клише и агенты будут обходить это). Для палитр — названия палитр, которые заезжены (по числу лайков и тому, как часто такое видно);
 • lessons — 2–4 урока для библиотеки: правило, которое меняет будущие макеты, с «почему» (Андрий примет или отклонит каждый);
-• next — что попробовать в ближайших работах, чтобы проверить выводы.
+• next — что попробовать в ближайших работах, чтобы проверить выводы;
+• etudes — 0–3 названия сайтов из карточек (как в заголовке карточки), на которых дизайнеру стоит сделать этюд — повторить экран, чтобы понять уровень руками. Для палитр — пусто.
 Не повторяй уроки, которые уже есть. По-русски, конкретно.`;
 
 const arr2 = (items) => ({ type: 'array', items });
 const obj2 = (props) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props });
-const REFS_SCHEMA = obj2({ refs: arr2(obj2({ n: { type: 'integer' }, topic: str, tags: arr2(str), hook: str, composition: str, type: str, motion: str, color: str, take: arr2(str), avoid: arr2(str) })), note: str });
+const REFS_SCHEMA = obj2({ refs: arr2(obj2({ n: { type: 'integer' }, topic: str, tags: arr2(str), hook: str, composition: str, type: str, motion: str, color: str, recipe: str, take: arr2(str), avoid: arr2(str) })), note: str });
 const PLAN_SCHEMA = obj2({ goal: str, sections: arr2(obj2({ n: { type: 'integer' }, decision: { type: 'string', enum: ['deep', 'skim', 'skip'] }, take: { type: 'integer' }, why: str, focus: str })) });
 const SKIM_SCHEMA = obj2({ items: arr2(obj2({ n: { type: 'integer' }, note: str, promote: { type: 'boolean' } })), note: str });
-const LEARN_SCHEMA = obj2({ summary: str, patterns: arr2(str), cliches: arr2(str), lessons: arr2(obj2({ title: str, text: str, tags: arr2(str) })), next: str });
+const LEARN_SCHEMA = obj2({ summary: str, patterns: arr2(str), cliches: arr2(str), lessons: arr2(obj2({ title: str, text: str, tags: arr2(str) })), next: str, etudes: arr2(str) });
+
+// Этюд: учебная копия первого экрана сайта — понять уровень руками; сравнение с оригиналом
+const etude = `Ты — графический дизайнер «Офиса агентов». Сейчас этюд: учебная копия, как художник копирует мастера, чтобы понять, как сделано. В работы офиса этюд не идёт.
+Задача: повтори первый экран сайта в out/etude.html — на ПК 1440×900 (<meta name="office-size" content="1440x900">) и адаптивно на телефоне 390 (медиазапросы).
+Опирайся на кадры оригинала (inputs/original-1440.jpg, inputs/original-390.jpg и другие кадры в inputs/) и на замеры офиса в brief.md: шрифты, шкала размеров, поля, ширина текста, ритм, радиусы, движение, наведение.
+Правила этюда:
+• Повторяй устройство: сетку, поля, иерархию, размеры и начертания шрифтов, межстрочные, ритм, цвета, движение (длительности и плавность — из замеров) и наведение.
+• Шрифт из замеров недоступен — возьми самый близкий из Google Fonts (<link>) и напиши в комментарии HTML, какой чем заменил.
+• Фото, видео и 3D не копируй: блоки цвета кадра той же формы и на том же месте.
+• Логотип и название бренда — нейтральная заглушка той же длины; тексты — свои, близкие по длине.
+• Анимации работают и на ПК (без prefers-reduced-motion).
+После каждого изменения — render (покажет ПК и телефон) и сравни с оригиналом сам.`;
+const etudeCritic = `Ты — критик «Офиса агентов». Сравни этюд дизайнера с оригиналом. Это учёба: цель — понять, чего не хватает до уровня оригинала, а не похвалить.
+Картинки по порядку: оригинал 1440, этюд 1440, оригинал 390, этюд 390. В тексте — замеры офиса: числа оригинала и этюда и сходство композиции по зонам.
+Ответ:
+• score — 1–10: насколько этюд передаёт уровень оригинала (композиция, типографика, ритм, цвет, движение);
+• summary — 1–2 фразы: главное, чем этюд слабее;
+• gaps — 3–6 главных различий: what (что), original (как у оригинала, с числами, где есть), etude (как в этюде), why (почему у оригинала сильнее);
+• fix — шаги для дизайнера, если будет второй заход (конкретно, с числами);
+• lessons — 2–3 урока для библиотеки офиса: переносимое правило, которое поднимет уровень будущих работ (не про этот сайт), с «почему».
+Не придирайся к тому, что этюд не копирует фото, логотип и тексты — так и задумано.`;
+const ETUDE_SCHEMA = obj2({ score: { type: 'integer' }, summary: str, gaps: arr2(obj2({ what: str, original: str, etude: str, why: str })), fix: arr2(str), lessons: arr2(obj2({ title: str, text: str, tags: arr2(str) })) });
 
 module.exports = {
-  curatorRefs, curatorLearn, REFS_SCHEMA, LEARN_SCHEMA, curatorPlan, curatorSkim, PLAN_SCHEMA, SKIM_SCHEMA,
+  curatorRefs, curatorLearn, REFS_SCHEMA, LEARN_SCHEMA, curatorPlan, curatorSkim, PLAN_SCHEMA, SKIM_SCHEMA, etude, etudeCritic, ETUDE_SCHEMA,
   SITE_CLICHES, pm, product, seo, coder, siteCritic, PM_SCHEMA, SEO_SCHEMA,
   SEVERITY,
   SELF_CHECK,

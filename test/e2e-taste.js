@@ -24,6 +24,9 @@ function serve() {
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const port = srv.address().port, card = (it, ext) => `<li class="wp-block-post" style="display:inline-block;width:300px;margin:8px;vertical-align:top"><a href="/${it.seg}/${it.slug}/"><img src="/img/${it.slug}.svg" alt="" style="width:300px;height:188px"></a><a href="/tag/motion/">Motion</a> ${ext ? `<a href="http://localhost:${port}/site/${it.slug}?utm_source=test&amp;utm_medium=referral" style="display:inline-block;width:110px">View Website</a>` : ''}<h3><a href="/${it.seg}/${it.slug}/">${it.title}</a></h3><p>${it.title} — студия, которая показывает работы крупно.</p></li>`;
+    // защита от ботов, как у многих каталогов: агент «Electron/agent-office» — отказ; первый заход — страница проверки, которая сама пропускает
+    if (flags.dir && (u.pathname === '/dir/' || u.pathname.startsWith('/category/')) && /Electron|agent-office/i.test(req.headers['user-agent'] || '')) { res.statusCode = 403; return res.end('Access denied'); }
+    if (flags.dir && u.pathname === '/dir/' && !/pass=1/.test(req.headers.cookie || '')) return res.end('<!doctype html><html><head><title>Just a moment...</title></head><body>Checking your browser before accessing.<script>setTimeout(() => { document.cookie = "pass=1; path=/"; location.reload(); }, 1200)</script></body></html>');
     if (u.pathname === '/dir/') {
       const cloud = Object.entries(DIR).map(([k, [n, c]]) => `<a class="tag-cloud-link" href="/category/${k}/">${n}<span>(${c})</span></a>`).join(' ') + ' ' + [['Minimal', 10], ['Motion', 12], ['Website', 9], ['Dark', 4]].map(([n, c]) => `<a class="tag-cloud-link" href="/tag/${n.toLowerCase()}/">${n}<span>(${c})</span></a>`).join(' ');
       return res.end(page(`<h1>Showcase</h1><p>${cloud}</p><ul>${[items('portfolio')[0], items('resources')[0], items('agency')[0]].map((it) => card(it, true)).join('')}</ul>`, 'Curated showcase'));
@@ -36,7 +39,7 @@ function serve() {
     const im = /^\/img\/(\w+)\.svg$/.exec(u.pathname);
     if (im) { res.setHeader('Content-Type', 'image/svg+xml'); const c = COLORS[im[1].length % COLORS.length]; return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="${c}"/><text x="40" y="220" font-size="90" font-family="Arial" fill="#fff">${im[1]}</text></svg>`); }
     const sm = /^\/site\/(\w+)$/.exec(u.pathname);
-    if (sm) return res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${sm[1]} studio</title><style>body{margin:0;font-family:Arial;background:#F6F1EA;color:#1C1A17}header{height:100vh;display:grid;place-items:center;position:relative;overflow:hidden}h1{font-size:64px;margin:0}.dot{position:absolute;width:120px;height:120px;border-radius:50%;background:#2F6F6A;left:8%;top:20%;animation:m 1.6s linear forwards}@keyframes m{to{transform:translateX(900px)}}section{height:900px;border-top:1px solid #ccc;padding:40px;font-size:28px}#cc{position:fixed;left:0;right:0;bottom:0;height:90px;background:#E0001B;color:#fff;display:flex;align-items:center;justify-content:center;gap:20px;font-size:20px}@media (max-width:500px){h1{font-size:32px}}</style></head><body><header><div class="dot"></div><h1>${sm[1]} studio</h1></header><section>Work</section><section>About</section><div id="cc">We use cookies <button onclick="document.getElementById('cc').remove()">Accept all</button></div></body></html>`);
+    if (sm) return res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${sm[1]} studio</title><style>body{margin:0;font-family:Arial;background:#F6F1EA;color:#1C1A17}header{height:100vh;display:grid;place-items:center;position:relative;overflow:hidden}h1{font-size:64px;margin:0}.dot{position:absolute;width:120px;height:120px;border-radius:50%;background:#2F6F6A;left:8%;top:20%;animation:m 1.6s linear forwards}@keyframes m{to{transform:translateX(900px)}}section{height:900px;border-top:1px solid #ccc;padding:40px;font-size:28px}#cc{position:fixed;left:0;right:0;bottom:0;height:90px;background:#E0001B;color:#fff;display:flex;align-items:center;justify-content:center;gap:20px;font-size:20px}.cta{position:absolute;right:40px;top:30px;background:#1C1A17;color:#fff;padding:12px 20px;text-decoration:none;font-size:16px;transition:background-color .3s ease}.cta:hover{background:#2F6F6A}@media (max-width:500px){h1{font-size:32px}}</style></head><body><header><a class="cta" href="#">Book a call</a><div class="dot"></div><h1>${sm[1]} studio</h1></header><section>Work</section><section>About</section><div id="cc">We use cookies <button onclick="document.getElementById('cc').remove()">Accept all</button></div></body></html>`);
     const em = /^\/(portfolio|agency|industrial-design|resources)\/(\w+)\/$/.exec(u.pathname);
     if (em) return res.end(page(`<h1>${em[2]}</h1><a href="http://localhost:${port}/site/${em[2]}?utm_source=test">Visit website</a>`, em[2] + ' - Test Showcase'));
     if (flags.dir && u.pathname === '/sitemap_index.xml') { res.setHeader('Content-Type', 'application/xml'); return res.end(`<?xml version="1.0"?><sitemapindex><sitemap><loc>http://${req.headers.host}/post-sitemap.xml</loc></sitemap><sitemap><loc>http://${req.headers.host}/post_tag-sitemap.xml</loc></sitemap></sitemapindex>`); }
@@ -157,6 +160,7 @@ function serve() {
   const t4 = await done(r4.data, 300000);
   ok(t4.status === 'done', 'каталог изучен' + (t4.error ? ': ' + t4.error : ''));
   const lp = t4.lp, dec = (n) => (lp.sections.find((x) => x.name === n) || {}).decision;
+  ok(!t4.note && (await win.evaluate(() => window.__S.log.some((l) => /Источник 127\.0\.0\.1: разделов 6 \(cats\)/.test(l)))), 'защита от ботов и страница проверки не помешали: каталог узнан, в журнале — что нашлось');
   ok(lp.mode === 'cats' && lp.sections.length === 6 && !lp.sections.some((x) => /Minimal|Motion/.test(x.name)), 'разделы — категории с числами, метки не смешались: ' + lp.sections.map((x) => x.name).join(', '));
   ok(dec('Portfolio') === 'deep' && dec('Industrial Design') === 'skim' && dec('Resources') === 'skip' && lp.sections.every((x) => x.why), 'куратор сам решил: изучить, пролистать, пропустить — и почему');
   ok(lp.deepN === 4 && lp.deepDone === 4 && lp.promoted === 1 && lp.skimDone === 6 && lp.sheets === 1, `изучено 4 (2 + 1 + 1 поднятый), пролистано 6 на одном листе: ${lp.deepDone}/${lp.deepN}, ${lp.skimDone}, листов ${lp.sheets}`);
@@ -179,12 +183,45 @@ function serve() {
   ok(cards4.length === 4, 'на полке 4 карточки настоящих сайтов (источник — сам сайт, не каталог): ' + cards4.length);
   const body4 = fs.readFileSync(cards4[0].file, 'utf8');
   ok(/из каталога http:\/\/127\.0\.0\.1/.test(body4) && /сайт целиком/.test(body4) && (body4.match(/refs\/assets\//g) || []).length >= 5, 'в карточке — сайт, запись каталога и 4 кадра');
+  ok(/\*\*Рецепт уровня:\*\* Заголовок 64/.test(body4) && /\*\*Замеры офиса:\*\* шрифты: заголовок «Arial» 64\//.test(body4) && /наведение: кнопка «Book a call»: фон #1c1a17 → #2f6f6a/i.test(body4) && /движение: [^.]*css transform/.test(body4), 'разбор устройства: шрифты, шкала, движение, наведение и рецепт уровня в карточке');
+  ok(cards4.every((c) => c.nframes === 4 && c.data), 'у карточек есть кадры и файл замеров — из них можно делать этюд');
   const n4 = st4.library.find((c) => c.shelf === 'notes' && /изучено 4, пролистано 6/.test(c.title));
   ok(n4 && /План обучения/.test(fs.readFileSync(n4.file, 'utf8')), 'конспект «Обучение» с планом куратора');
   await win.click('[data-v="office"]');
   if (await win.$(`[data-act="pickTask"][data-id="${r4.data}"]`)) await win.click(`[data-act="pickTask"][data-id="${r4.data}"]`);
   await win.waitForTimeout(500);
   await win.screenshot({ path: path.join(SHOTS, '54-learn-done.png') });
+  // 5. Этюд: куратор посоветовал сайт → дизайнер повторяет первый экран → офис меряет разницу → критик → второй заход → уроки
+  ok(t4.learn && t4.learn.etudes.length === 1, 'куратор посоветовал этюд по одному из изученных сайтов');
+  await win.click(`[data-act="etudes"][data-id="${r4.data}"]`);
+  const t5id = await win.waitForFunction(() => { const t = window.__S.tasks.find((y) => y.kind === 'etude'); return t && t.id; }, null, { timeout: 30000 }).then((h) => h.jsonValue());
+  const t5 = await done(t5id, 300000);
+  ok(t5.status === 'done', 'этюд готов' + (t5.error ? ': ' + t5.error : ''));
+  const R = t5.etude.rounds;
+  ok(R.length === 2 && R[0].score === 5 && R[1].score === 8 && R.every((r) => typeof r.sim === 'number' && typeof r.simP === 'number'), `два захода 5 → 8, сходство ПК и телефона посчитано: ${R.map((r) => r.sim + '/' + r.simP).join(' → ')}`);
+  const crit1 = fs.readFileSync(path.join(t5.dir, 'mock-etude-critic-1.txt'), 'utf8');
+  ok(/заголовок 64 → 40 px/.test(crit1) && /движение: у оригинала \d+ анимац/.test(crit1), 'критик получил разницу в числах: заголовок 64 → 40 px, у этюда нет движения');
+  ok(fs.existsSync(path.join(t5.dir, 'mock-etude-render-2.txt')) && /Телефон 390/.test(fs.readFileSync(path.join(t5.dir, 'mock-etude-render-1.txt'), 'utf8')), 'render этюда показывает дизайнеру ПК и телефон и расхождения с оригиналом');
+  const calls5 = fs.readFileSync(path.join(t5.dir, 'mock-calls.txt'), 'utf8');
+  ok(/designer resume=yes/.test(calls5) && /critic resume=yes/.test(calls5), 'второй заход — продолжение тех же бесед дизайнера и критика');
+  ok(fs.existsSync(path.join(t5.dir, 'etude-compare.jpg')), 'оригинал и этюд рядом — одна картинка');
+  const st5 = await win.evaluate(() => window.office.get());
+  const ec = st5.library.filter((c) => c.shelf === 'etudes');
+  ok(ec.length === 1 && /5 → 8 из 10/.test(ec[0].title) && ec[0].thumb && ec[0].nframes === 4, 'на полке «Этюды» карточка: 5 → 8, превью и 4 кадра: ' + (ec[0] && ec[0].title));
+  ok(/Учебная копия — в работы офиса не идёт/.test(fs.readFileSync(ec[0].file, 'utf8')), 'этюд помечен как учебная копия');
+  const les5 = st5.decisions.filter((d) => d.kind === 'lesson' && d.taskId === t5id);
+  ok(les5.length === 3 && les5.every((d) => d.data.who === 'Этюд'), 'уроки этюда (из обоих заходов, без повторов) ждут его «да»: ' + les5.length);
+  await win.click('[data-v="office"]');
+  if (await win.$(`[data-act="pickTask"][data-id="${t5id}"]`)) await win.click(`[data-act="pickTask"][data-id="${t5id}"]`);
+  await win.waitForTimeout(500);
+  await win.screenshot({ path: path.join(SHOTS, '56-etude-task.png') });
+  await win.click('[data-v="library"]');
+  await win.click('[data-act="shelf"][data-s="etudes"]');
+  await win.waitForTimeout(400);
+  await win.screenshot({ path: path.join(SHOTS, '57-etudes-shelf.png') });
+  await win.click('[data-act="shelf"][data-s="refs"]');
+  await win.waitForTimeout(300);
+  ok((await win.$$('[data-act="etude"]')).length >= 4, 'у референсов с кадрами есть кнопка «Этюд»');
   ok(!errors.length, 'ошибок в консоли нет' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await app.close();
   srv.close();
