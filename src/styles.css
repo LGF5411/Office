@@ -370,10 +370,10 @@ button:disabled{cursor:default}
 .lc .lcact .icn{width:30px;height:30px}
 .lc.off > :not(.top-row):not(.flags):not(.confirm){opacity:.5}
 .lc.off .tlink{color:var(--muted)}
-.lc .flags{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.4;color:var(--muted)}
-.lc .flags span{display:flex;align-items:center;gap:6px}
-.lc .flags .i{flex:none}
-.lc .flags .fo{color:var(--peach-text);font-weight:600}
+.lc .flags,.pal .flags{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.4;color:var(--muted)}
+.lc .flags span,.pal .flags span{display:flex;align-items:center;gap:6px}
+.lc .flags .i,.pal .flags .i{flex:none}
+.lc .flags .fo,.pal .flags .fo{color:var(--peach-text);font-weight:600}
 .lc .confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--rose-soft);color:var(--rose-text);font-size:12.5px;font-weight:600}
 .lc .confirm span{flex:1 1 150px}
 .btn.danger{background:var(--rose-text);border-color:var(--rose-text);color:#fff}
@@ -461,3 +461,37 @@ button:disabled{cursor:default}
 .ctop .seg{margin-bottom:10px}
 .ctop .pchip{margin-left:auto}
 .ask .inp,.appr textarea.inp{max-width:760px}
+
+/* 0.7: насмотренность и цвет */
+.learn{display:flex;flex-direction:column;gap:8px;margin:12px 0 4px;padding:14px 16px;border-radius:14px;background:var(--gold-soft, #FFF7E0)}
+.learn .lh{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.learn .lh .i{color:var(--gold-text)}
+.learn p{margin:0;font-size:13px;line-height:1.55;color:var(--text)}
+.learn .lf{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:12.5px;color:var(--muted)}
+.learn .lf span{display:inline-flex;align-items:center;gap:6px}
+.pals{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.pal{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:16px;background:var(--surface);box-shadow:0 1px 2px rgba(38,34,58,.06),inset 0 0 0 1px var(--line)}
+.pal.off{opacity:.55}
+.pal .sw{display:flex;height:64px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
+.pal .sw i{flex:1}
+.pal .pn{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pal .pn b{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pal .pn .muted{font-size:12px}
+.pal .hx{display:flex;flex-wrap:wrap;gap:4px 8px}
+.pal .hx code{font-size:11.5px;color:var(--muted)}
+.pal .f{display:flex;align-items:center;gap:10px;margin-top:auto;font-size:12px;color:var(--muted)}
+.pal .f > span{display:inline-flex;align-items:center;gap:6px}
+.pal .lcact{margin-left:auto}
+.icn.armed{background:var(--rose-soft);color:var(--rose-text)}
+
+/* 0.8: отбор и план обучения */
+.lplan{display:flex;flex-direction:column;gap:8px;margin:14px 0 4px;padding-top:12px;border-top:1px solid var(--line)}
+.lplan .lh{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.lplan .lh .muted{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.lplan p{margin:0;font-size:13px;line-height:1.55;color:var(--muted)}
+.lprow{display:grid;grid-template-columns:16px 96px minmax(0,1fr);align-items:center;gap:10px;font-size:13px;line-height:1.5}
+.lprow .lpl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lplan .lf{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted)}
+.lplan .lf span{display:inline-flex;align-items:center;gap:6px}
+.lplan details ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;line-height:1.6}
+.lplan details li{margin:3px 0}

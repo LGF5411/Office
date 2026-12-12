@@ -7,7 +7,9 @@ const { pathToFileURL } = require('url');
 const { unzipSync } = require('fflate');
 const { slug, ensureDir, hhmm, stamp, uid, inside, copyInto } = require('./util');
 const P = require('./prompts');
+const C = require('./colors');
 const casepage = require('./casepage');
+let CLASSICS = []; // заезженные хиты coolors — для замеров цвета
 
 // Замечания критика строками: [важность] файл: проблема → как исправить
 const issueLines = (list) => (list || []).map((i) => `- [${i.severity || 'важно'}] ${i.file ? i.file + ': ' : ''}${i.problem} → ${i.fix}`).join('\n');
@@ -22,8 +24,16 @@ function measureLine(f) {
     f.longLines ? `строк длиннее 80 знаков: ${f.longLines}` : '',
     f.tight ? `тесный межстрочный: ${f.tight}` : '',
     f.headGap ? `заголовок ближе к чужому блоку: ${f.headGap}` : '',
-    `отступов разных ${f.spacingDistinct}, вне шага 4 px ${f.spacingOff} из ${f.spacingTotal}`
+    `отступов разных ${f.spacingDistinct}, вне шага 4 px ${f.spacingOff} из ${f.spacingTotal}`,
+    colorLine(f.colors)
   ].filter(Boolean).join('; ');
+}
+// Цвета макета по замерам + ИИ-штампы (цвета ИИ по умолчанию, серые шкалы Tailwind, заезженные хиты)
+function colorLine(colors) {
+  const cols = Array.isArray(colors) ? colors.filter((c) => c && c.hex) : [];
+  if (!cols.length) return '';
+  const ai = C.aiLine(C.aiCheck(cols, CLASSICS));
+  return `цвета: ${cols.slice(0, 6).map((c) => c.hex + ' ' + c.share + '%').join(', ')}${ai ? '; ИИ-штампы: ' + ai : ''}`;
 }
 
 const IMG = /\.(png|jpe?g|webp|avif|gif)$/i;
@@ -126,10 +136,12 @@ class Office extends EventEmitter {
     this.store.loadState();
     this.library = new this.Library(path.join(ws, 'library'));
     this.library.seedIfEmpty();
+    this.syncClassics();
     ensureDir(path.join(ws, 'library', 'archive', 'assets'));
   }
 
   /* ---------- служебное ---------- */
+  syncClassics() { try { CLASSICS = this.library.palettes().filter((p) => p.cliche || (p.likes || 0) >= C.CLASSIC_LIKES); } catch (e) { CLASSICS = []; } }
   task(id) { return this.S.tasks.find((t) => t.id === id); }
   changed() {
     this.store.save();
@@ -191,10 +203,16 @@ class Office extends EventEmitter {
         renders: (t.renders || []).map((r) => ({ name: r.name, w: r.w, h: r.h, url: fileUrl(r.thumb), full: r.png, src: fileUrl(r.png), html: r.html || '', frames: (r.frames || []).map((f) => fileUrl(f.file)), tall: r.h > r.w * 1.6, vp: r.vp || 0 })),
         review: t.reviews && t.reviews.length ? t.reviews[t.reviews.length - 1] : null,
         project: t.project || null,
+        learn: t.learn || null, gallery: t.gallery || null, rest: t.rest || null,
+        lp: t.lp ? { planned: !!t.lp.planned, goal: t.lp.goal || '', est: t.lp.est || null, host: t.lp.host, mode: t.lp.mode,
+          sections: (t.lp.sections || []).map((x) => ({ name: x.name, decision: x.decision || '', take: x.take || 0, got: x.got != null ? x.got : null, why: x.why || '', focus: x.focus || '' })),
+          deepN: t.lp.deep.length, deepDone: t.lp.deep.filter((e) => e.state === 'done').length, promoted: t.lp.deep.filter((e) => e.promoted).length,
+          skimN: t.lp.skim.length, skimDone: t.lp.skim.filter((e) => e.state === 'done').length, sheets: t.lp.sheets || 0, rests: t.lp.rests || 0, redo: t.lp.redo || 0, refs: (t.lp.refs || []).length } : null,
         site: t.site ? { phase: t.site.phase, platform: t.site.platform, pages: (t.site.pages || []).map((g) => ({ id: g.id, name: g.name })), live: this.siteLive(t), zip: t.site.zip || '', built: !!t.site.built } : null
       })),
       decisions: S.decisions.map((d) => ({ ...d, thumbs: (d.thumbs || []).map(pubThumb) })),
       projects,
+      palettes: this.palettesSnap(),
       library: this.library.list().map((c) => ({ id: c.id, file: c.file, shelf: c.shelf, title: c.title, tags: c.tags, source: c.source, created: c.created, palette: c.palette, fonts: c.fonts, used: c.used, excerpt: c.excerpt, thumb: fileUrl(c.thumb), off: c.off, who: c.who, home: c.home })),
       stats: { ...S.stats, budget: cfg.weeklyBudget * 1000 },
       night: { ...S.night, until: cfg.night.until },
@@ -349,7 +367,7 @@ class Office extends EventEmitter {
       t.now = null;
       t.stopReq = false;
       this.changed();
-      if (step) this.recordCost(t, step, tok0, pct0).catch(() => {});
+      if (step) this.recordCost(t, t.lp ? 'learn' : step, tok0, pct0).catch(() => {});
     }
   }
 
@@ -374,7 +392,7 @@ class Office extends EventEmitter {
       t.status = 'waiting';
       t.waitWhy = 'brake';
       this.log('Тормоз расхода: «' + short(t.title) + '» — ' + e.message);
-      this.addDecision({ kind: 'brake', taskId: t.id, title: 'Тормоз: ' + short(t.title), text: e.message + ((t.renders || []).length ? '. Можно принять то, что уже есть.' : '.'), thumbs: this.thumbs(t), data: { spent: e.spent, cap: e.cap, next: Math.round(e.cap / (t.capX || 1) * ((t.capX || 1) + 1) * 10) / 10, canAccept: !!(t.renders || []).length } });
+      this.addDecision({ kind: 'brake', taskId: t.id, title: 'Тормоз: ' + short(t.title), text: e.message + ((t.renders || []).length ? '. Можно принять то, что уже есть.' : '.'), thumbs: this.thumbs(t), data: { spent: e.spent, cap: e.cap, next: Math.round(e.cap / (t.capX || 1) * ((t.capX || 1) + 1) * 10) / 10, canAccept: !!(t.renders || []).length || !!(t.lp && (t.lp.refs || []).length), learn: !!t.lp } });
       this.toast('gauge', 'Сработал тормоз расхода — реши, что дальше', 'peach');
       return;
     }
@@ -537,6 +555,7 @@ class Office extends EventEmitter {
     const brief = [
       '# Задача', t.text || '(без текста — смотри входные файлы)', '',
       proj,
+      this.colorBrief(t),
       '## Входные файлы', files.length ? files.map((p) => '- ' + rel(p)).join('\n') : '- нет', '',
       refs.length ? '## Сайты-референсы\n' + refs.map((r) => `- ${r.url} — «${r.title || ''}»; палитра: ${r.palette.map((c) => c.hex + ' ' + c.share + '%').join(', ')}; шрифты: ${r.fonts.map((f) => f[0] + ' ' + f[1]).join(', ')}; снимки: ${r.shots.map((s) => rel(s.view)).join(', ')}`).join('\n') + '\n' : '',
       picked.length ? '## Андрий выбрал из библиотеки\n' + picked.map((c) => this.library.cardText(c)).join('\n\n') + '\n' : '',
@@ -752,6 +771,7 @@ class Office extends EventEmitter {
 
   async deliver(t) {
     t.stage = 4;
+    this.learnPalette(t);
     this.changed();
     const res = ensureDir(path.join(t.dir, 'result'));
     for (const r of t.renders || []) {
@@ -834,7 +854,10 @@ class Office extends EventEmitter {
 
   /* ---------- расход и оценка ---------- */
   stepOf(t) { return t.kind === 'site' ? null : t.kind === 'creator' ? (t.concepts && t.concepts.length ? 'build' : 'ideas') : t.kind; }
-  unitsOf(t, step) { return step === 'build' ? (t.concepts || []).length || 1 : step === 'adapt' ? (t.sizes || []).length || 1 : 1; }
+  unitsOf(t, step) {
+    if (step === 'learn') return Math.max(1, (t.lp.deep || []).filter((e) => e.state === 'done').length + (t.lp.sheets || 0) * 0.45); // на изученный сайт
+    return step === 'build' ? (t.concepts || []).length || 1 : step === 'adapt' ? (t.sizes || []).length || 1 : 1;
+  }
   weekPct() { const w = this.limits && this.limits.week; return w && w.pct != null ? w.pct : null; }
   framesOpt(t) { return t.kind === 'creator' || (t.kind === 'adapt' && t.src && t.src.motion) ? { frames: FRAMES } : {}; }
 
@@ -858,7 +881,7 @@ class Office extends EventEmitter {
   }
 
   estimates() {
-    const DEF = { chief: 150000, design: 150000, ideas: 40000, build: 140000, guide: 30000, review: 70000, adapt: 45000, case: 35000, pm: 40000, ux: 130000, ui: 220000, seo: 20000, code: 300000, check: 60000 };
+    const DEF = { learn: 9000, chief: 150000, design: 150000, ideas: 40000, build: 140000, guide: 30000, review: 70000, adapt: 45000, case: 35000, pm: 40000, ux: 130000, ui: 220000, seo: 20000, code: 300000, check: 60000 };
     const med = (a) => { if (!a.length) return null; const x = [...a].sort((p, q) => p - q); return x[Math.floor(x.length / 2)]; };
     const costs = this.S.costs || [];
     const tok = {};
@@ -1174,7 +1197,7 @@ class Office extends EventEmitter {
   writeConcepts(t) {
     const md = ['# Выбранные концепты (режим «Творец»)', '', t.concepts.map((c, i) => this.conceptText(c, i)).join('\n\n'), '',
       '## Кладбище клише этой задачи — запрещено', (t.cliches || []).map((c) => '- ' + c).join('\n') || '- (нет)', '',
-      '## Затёрто везде — тоже запрещено', P.GLOBAL_CLICHES.map((c) => '- ' + c).join('\n')].join('\n');
+      '## Затёрто везде — тоже запрещено', [...P.GLOBAL_CLICHES, ...(this.S.cliches || []).slice(-12)].map((c) => '- ' + c).join('\n')].join('\n');
     fs.writeFileSync(path.join(t.dir, 'concepts.md'), md, 'utf8');
   }
 
@@ -1230,8 +1253,10 @@ class Office extends EventEmitter {
     if (!t.dir) t.dir = ensureDir(path.join(ws, 'tasks', stamp() + '-gaid-' + slug(t.title)));
     t.stage = 0;
     this.setNow('curator', t, 'открывает источники');
+    const atts = await this.curateSources(t); // палитры и галереи агенты разбирают сами; null — уже всё сделано
+    if (!atts) return;
     const sources = [];
-    for (const a of t.attachments) {
+    for (const a of atts) {
       if (a.kind === 'link') {
         this.setNow('curator', t, 'снимает ' + a.name);
         try { sources.push({ kind: 'site', ...(await this.render.captureSite(a.url, path.join(t.dir, 'shots'), slug(a.name))) }); } catch (e) { this.log('Сайт не открылся: ' + a.url); }
@@ -1360,6 +1385,7 @@ class Office extends EventEmitter {
       } else t.status = 'stopped';
     } else if (d.kind === 'brake' && t) {
       if (action === 'more') { t.capX = (t.capX || 1) + 1; this.log('Тормоз поднят для «' + short(t.title) + '»'); this.requeue(t, true); }
+      else if (action === 'accept' && t.lp) { t.lp.finish = true; this.log('«' + short(t.title) + '»: хватит — куратор делает выводы из изученного'); this.requeue(t, true); }
       else if (action === 'accept') {
         if (!(t.renders || []).length) { S.decisions.push(d); throw new Error('Принимать нечего — макетов нет'); }
         await (t.kind === 'site' ? this.deliverSite(t) : this.deliver(t));
@@ -1424,5 +1450,7 @@ class Office extends EventEmitter {
 
 // Этапы 2–3 (сайты) и проекты по клиентам — отдельным модулем
 Object.assign(Office.prototype, require('./site')({ issueLines, measureLine, short, parseJson, clamp, plural, HARD }));
+Object.assign(Office.prototype, require('./taste')({ parseJson, short, plural, hostOf }));
+Object.assign(Office.prototype, require('./learn')({ parseJson, short, plural, hostOf }));
 
 module.exports = { Office, unzipTo, copyTree, parseJson };

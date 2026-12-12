@@ -44,6 +44,7 @@ const SEED = [
   ['canon', 'Смелые идеи со вкусом', ['идеи', 'уникальность'], 'Пробуй необычное, а не прячься в стандартные шаблоны «потому что так не делают». Повторы в работах — ошибка. Но смелость — со вкусом и с пользой для задачи.'],
   ['canon', 'Поля на широких экранах', ['сетка', 'поля', '1920'], 'На 1920 содержимое держится ближе к центру, куда смотрит глаз, но не сжимается в узкую колонку. Текст ближе к краям, чем кажется нужным.'],
   ['canon', 'Анимации работают и на ПК', ['анимация', 'пк'], 'Никогда не выключай анимации через prefers-reduced-motion. Проверяй на ПК 1920 так же, как на телефоне.'],
+  ['canon', 'Цвет без ИИ-штампов', ['цвет', 'палитра', 'новизна'], 'Не повторяй цвета, которые ИИ ставит по умолчанию, — развивай своё чувство цвета: учись на палитрах и уроках из библиотеки и на работах, которые Андрий принял. Офис сам меряет цвета макета и показывает «ИИ-штампы».'],
   ['recipes', 'Баннер: как собрать', ['баннер', 'размеры', 'иерархия'], '1. Одна мысль на баннер.\n2. Иерархия: главное → подпись → кнопка или лого.\n3. Безопасные поля — не меньше 6% короткой стороны.\n4. Текст на 1080 px — не мельче 24 px, подписи — не мельче 20 px.\n5. Лого не ближе 12 px к краю.\n6. Тест: смысл читается за 2 секунды.\n7. Набор размеров: сначала мастер, потом адаптации без потери композиции.'],
   ['canon', 'Иерархия: один главный', ['иерархия', 'акцент', 'проверка'], 'Один главный элемент на экран или макет и не больше трёх уровней важности. Главное выделяют насыщенностью шрифта, цветом, местом и воздухом вокруг, а не только размером: крупный текст делает дизайн громким.\n\nПроверка прищуром: размой картинку — первым должно читаться главное.\n\nЛишнее — то, что не помогает понять или сделать. Иконки у значений, подписи и пояснения не лишние: их делают тише, а не убирают.', { who: 'check' }],
   ['canon', 'Близость и отступы', ['отступы', 'близость', 'сетка', 'проверка'], 'Внутренний отступ меньше внешнего в 2–3 раза: заголовок ближе к своему тексту, чем к предыдущему блоку; кнопка ближе к своему тексту, чем к соседней группе.\n\nШкала: 4, 8, 12, 16, 24, 32, 48, 64, 96 — без случайных чисел. Полшага 4 — для мелочей: иконка и подпись, межстрочные.\n\nВоздух — между группами, не внутри и не поровну везде. Группы показывают отступами, а не рамками и подложками. На 1920 растут только крупные отступы.', { who: 'check' }],
@@ -111,6 +112,7 @@ class Library {
             seed: meta.seed || '',
             home: SHELVES.includes(meta.shelf) ? meta.shelf : '',
             thumb: thumb && fs.existsSync(thumb) ? thumb : '',
+            frames: (Array.isArray(meta.frames) ? meta.frames : []).map((f) => path.join(this.root, f)).filter((f) => fs.existsSync(f)),
             body,
             excerpt: body.split(/\n\s*\n/)[0].replace(/^#+\s*/gm, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().replace(/^(.{157})[\s\S]{4,}$/, (m, a) => a.replace(/\s+\S*$/, '').replace(/[\s,;:—–-]+$/, '') + '…')
           });
@@ -122,12 +124,12 @@ class Library {
     return out;
   }
 
-  add(shelf, { title, body, tags = [], source = '', palette = [], fonts = [], thumb = '', who = '', seed = '' }) {
+  add(shelf, { title, body, tags = [], source = '', palette = [], fonts = [], thumb = '', who = '', seed = '', frames = [] }) {
     if (!SHELVES.includes(shelf)) shelf = 'notes';
     const dir = path.join(this.root, shelf);
     let name = slug(title) + '.md', i = 2;
     while (fs.existsSync(path.join(dir, name))) name = slug(title) + '-' + (i++) + '.md';
-    const meta = { title, shelf, tags, source, palette, fonts, thumb, who, seed, created: new Date().toISOString().slice(0, 16).replace('T', ' '), used: 0 };
+    const meta = { title, shelf, tags, source, palette, fonts, thumb, frames, who, seed, created: new Date().toISOString().slice(0, 16).replace('T', ' '), used: 0 };
     fs.writeFileSync(path.join(dir, name), serialize(meta, body), 'utf8');
     this.cache = null;
     return shelf + '/' + name;
@@ -218,8 +220,42 @@ class Library {
 
   cardText(c, max = 700) {
     const extra = [c.palette.length ? 'палитра ' + c.palette.join(' ') : '', c.fonts.length ? 'шрифты ' + c.fonts.join(', ') : ''].filter(Boolean).join('; ');
-    return `[${c.id}] ${c.title}${extra ? ' (' + extra + ')' : ''}\n${c.body.slice(0, max)}`;
+    return `[${c.id}] ${c.title}${extra ? ' (' + extra + ')' : ''}\n${c.body.slice(0, max)}${c.frames && c.frames.length ? '\nКадры (открой Read): ' + c.frames.join(', ') : ''}`;
   }
+
+  // ---------- палитры: library/palettes.json (собирает куратор по ссылкам Андрия; «наши» — одобренные им работы) ----------
+  palettes() {
+    if (this.pcache) return this.pcache;
+    let list = null;
+    try { list = JSON.parse(fs.readFileSync(path.join(this.root, 'palettes.json'), 'utf8')); } catch (e) { list = null; }
+    if (!Array.isArray(list)) list = []; // пусто, пока Андрий не даст ссылку на палитры — агенты собирают сами
+    this.pcache = list;
+    return list;
+  }
+  savePalettes() { fs.writeFileSync(path.join(this.root, 'palettes.json'), JSON.stringify(this.pcache || [], null, 1), 'utf8'); }
+  addPalettes(items, source, extra = {}) {
+    const C = require('./colors');
+    const list = this.palettes();
+    let n = 0;
+    for (const p of items || []) {
+      const colors = (p.colors || []).map(C.hexOf).filter(Boolean).slice(0, 10);
+      if (colors.length < 3) continue;
+      const dup = list.find((q) => q.colors.length === colors.length && q.colors.every((c, i) => C.dE(c, colors[i]) < 3));
+      if (dup) { if (p.likes) dup.likes = p.likes; continue; }
+      list.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: String(p.name || 'Палитра').slice(0, 60), likes: +p.likes || 0, colors, source: source || p.source || '', added: Date.now(), used: 0, ...extra });
+      n++;
+    }
+    this.savePalettes();
+    return n;
+  }
+  paletteSet(id, patch) {
+    const p = this.palettes().find((x) => x.id === id);
+    if (!p) throw new Error('Палитры уже нет');
+    Object.assign(p, patch);
+    this.savePalettes();
+  }
+  paletteRemove(id) { this.pcache = this.palettes().filter((x) => x.id !== id); this.savePalettes(); }
+  paletteUse(id) { const p = this.palettes().find((x) => x.id === id); if (p) { p.used = (p.used || 0) + 1; p.last = Date.now(); this.savePalettes(); } }
 }
 
 module.exports = { Library, SHELVES, parse, serialize };

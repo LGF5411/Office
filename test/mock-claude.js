@@ -31,6 +31,41 @@ async function inner(o) {
   const emit = async (text) => { if (o.onEvent) o.onEvent({ kind: 'tool', text }); await sleep(250); if (o.signal && o.signal.aborted) throw Object.assign(new Error('Остановлено'), { code: 'abort' }); };
   const n = (calls.get(o.cwd + sys.slice(0, 20)) || 0) + 1;
   calls.set(o.cwd + sys.slice(0, 20), n);
+  if (/что из источника изучать/.test(sys)) {
+    await emit('решает, что изучать');
+    const secs = [...o.prompt.matchAll(/^(\d+)\. (.+?) · (\d+)/gm)].map((m) => ({ n: +m[1], name: m[2].trim(), count: +m[3] }));
+    if (!/Бюджет: изучить не больше \d+/.test(o.prompt)) throw new Error('куратору не сказали бюджет');
+    fs.writeFileSync(path.join(o.cwd, 'mock-plan.txt'), o.prompt);
+    const RULE = { 'Portfolio': ['deep', 2, 'живые портфолио — типографика и подача работ', 'как подаются проекты и шрифт'], 'Agency': ['deep', 1, 'агентства показывают систему, а не один экран', 'навигация и сетка'], 'Industrial Design': ['skim', 6, 'много похожего — достаточно пролистать', 'фото продукта'], 'Real estate': ['deep', 2, 'спокойные первые экраны', 'кадр и заголовок'], 'Food & drink': ['deep', 2, 'тёплая подача', 'фото и шрифт'], 'Portfolios': ['skim', 2, 'пролистать — найти необычное', ''] };
+    return { text: '', structured: { goal: 'Высокий уровень — когда приём держит смысл, а не украшает; в библиотеке мало живых сайтов целиком.', sections: secs.map((x) => { const r = RULE[x.name] || ['skip', 0, 'инструменты и ресурсы не учат делать макеты', '']; return { n: x.n, decision: r[0], take: r[1], why: r[2], focus: r[3] }; }) }, ...usage(4000) };
+  }
+  if (/лист быстрого просмотра/.test(sys)) {
+    await emit('листает');
+    if (!o.images || o.images.length !== 1) throw new Error('лист просмотра — одна картинка, а пришло ' + (o.images || []).length);
+    if (o.model !== 'haiku') throw new Error('пролистывать должен Haiku, а не ' + o.model);
+    const items = [...o.prompt.matchAll(/^(\d+)\. (.+)$/gm)].map((m) => +m[1]);
+    return { text: '', structured: { items: items.map((n) => ({ n, note: n === 2 ? 'фото продукта на сером и тонкий гротеск' : 'обычный', promote: n === 2 })), note: 'На листе много одинаковых студийных фото продукта; выделяется один сайт.' }, ...usage(2500) };
+  }
+  if (/карточку-референс/.test(sys)) {
+    await emit('конспекты');
+    const sites = [...o.prompt.matchAll(/^Сайт (\d+): «([^»]*)»/gm)].map((m) => m[2]);
+    const k = sites.length;
+    if (!k || !o.images || o.images.length < k) throw new Error('куратору мало кадров: ' + (o.images || []).length + ' на ' + k);
+    if (/uiux/.test(o.cwd) && (!/Тетрадь куратора/.test(o.prompt) || !/настоящий сайт localhost/.test(o.prompt) || o.images.length < k * 3)) throw new Error('куратор без тетради или без кадров настоящего сайта: ' + o.images.length + ' на ' + k);
+    if (o.resume) throw new Error('партия должна идти в новой беседе');
+    // «устал»: первая партия каталога — одинаковые короткие формулировки; со свежим взглядом — разные
+    const tired = /uiux/.test(o.cwd) && !/свежим взглядом/.test(o.prompt) && !global.__mockTired;
+    if (tired) global.__mockTired = true;
+    const HOOKS = ['крупный кадр продукта и мелкая подпись в углу экрана', 'сетка из трёх колонок с длинной горизонтальной прокруткой', 'тёмный фон и световое пятно, которое следует за курсором', 'типографика на весь экран и одна фотография снизу', 'карточки проектов раскрываются при наведении мышью', 'видео в маске из букв названия студии', 'бумажная текстура и рукописные подписи к работам', 'монохромная палитра с одним кислотным акцентом'];
+    return { text: '', structured: { note: tired ? 'всё похоже' : 'Партия: ' + sites.join(', ') + '. Ново: подача работ через одну деталь.', refs: sites.map((title, i) => ({ n: i + 1, topic: i % 2 ? 'недвижимость' : 'ресторан', tags: ['первый экран', i % 2 ? 'недвижимость' : 'ресторан'], hook: tired ? 'обычный герой' : HOOKS[(global.__mockHook = (global.__mockHook || 0) + 1) % HOOKS.length] + ' — ' + title, composition: 'текст слева, кадр справа', type: 'антиква и гротеск', motion: 'наезд камеры между кадрами', color: 'тёплые нейтрали и один акцент', take: tired ? ['обычный герой'] : ['деталь вместо общего плана'], avoid: ['видео на весь экран без смысла'] })) }, ...usage(8000) };
+  }
+  if (/Агенты учатся сами/.test(sys)) {
+    await emit('делает выводы');
+    const pal = /Материал: палитры/.test(o.prompt);
+    const classic = [...o.prompt.matchAll(/^\d+\. (.+?) \((\d+) лайков\)/gm)].find((m) => +m[2] >= 40000);
+    fs.writeFileSync(path.join(o.cwd, 'mock-learn-' + (pal ? 'pal' : 'refs') + '.txt'), o.prompt);
+    return { text: '', structured: { summary: pal ? 'Живые палитры держатся на одном тёмном якоре и тёплом светлом нейтральном; заезженные — пять равных насыщенных цветов.' : 'Сильные первые экраны держатся на одном приёме движения и тихом заголовке.', patterns: ['один тёмный якорь', 'тёплый светлый фон'], cliches: pal ? (classic ? [classic[1]] : []) : ['видео-герой на весь экран с белым заголовком по центру'], lessons: [{ title: pal ? 'Тёмный якорь и тёплый нейтральный' : 'Один приём движения на экран', text: pal ? 'Держи палитру на одном тёмном якоре и тёплом светлом нейтральном, остальное — акценты.' : 'На первом экране один главный приём движения, остальное тихо.', tags: [pal ? 'цвет' : 'движение'] }, { title: pal ? 'Не пять равных цветов' : 'Заголовок тише картинки', text: 'Проверка: один цвет главный.', tags: ['цвет'] }], next: 'попробовать в ближайшем баннере' }, ...usage(5000) };
+  }
 
   // ---------- этапы 2–3: сайты ----------
   if (/Ты — продакт-менеджер/.test(sys)) {
@@ -208,7 +243,7 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
     const brief = fs.readFileSync(path.join(o.cwd, 'brief.md'), 'utf8');
     const img = (fs.readdirSync(path.join(o.cwd, 'inputs')).find((f) => /\.png$/i.test(f)) || '');
     await emit('пишет banner-1080x1080.html');
-    fs.writeFileSync(path.join(o.cwd, 'out', 'banner-1080x1080.html'), banner(n > 1 ? '#BFE8D6' : '#B9AEFF', { text: n > 1 ? 'Весенняя коллекция' : 'Коллекция', img: img && path.join(o.cwd, 'inputs', img) }));
+    fs.writeFileSync(path.join(o.cwd, 'out', 'banner-1080x1080.html'), banner(n > 1 ? '#BFE8D6' : /ИИ-тест/.test(brief) ? '#6366F1' : '#B9AEFF', { text: n > 1 ? 'Весенняя коллекция' : 'Коллекция', img: img && path.join(o.cwd, 'inputs', img) }));
     fs.writeFileSync(path.join(o.cwd, 'out', 'story-1080x1920.html'), banner('#FFD9C7', { text: 'Сторис' }).replace('1080x1080', '1080x1920').replace(/height:1080px/g, 'height:1920px'));
     await emit('смотрит рендер banner-1080x1080.html');
     const r = await tool(o, 'render')({ file: 'banner-1080x1080.html' });
@@ -222,6 +257,7 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
     if (!/Правила исполнения/.test(sys) || !/Близость и отступы/.test(sys)) throw new Error('критик без правил исполнения');
     if (!/Замеры офиса/.test(o.prompt) || !/самый мелкий текст \d/.test(o.prompt) || !/текст до края \d+ px/.test(o.prompt)) throw new Error('критик без замеров: ' + o.prompt.slice(-300));
     if (/razmery/.test(o.cwd) && (!/мастер-макет/.test(o.prompt) || o.images.length < 2)) throw new Error('критик адаптации без мастера');
+    if (/ИИ-тест/.test(fs.existsSync(path.join(o.cwd, 'brief.md')) ? fs.readFileSync(path.join(o.cwd, 'brief.md'), 'utf8') : '') && !o.resume && !/ИИ-штампы: цвета ИИ по умолчанию: #6366F1/.test(o.prompt)) throw new Error('критик не увидел цвет ИИ: ' + o.prompt.slice(-400));
     const pass = n % 2 === 0;
     return { text: '', structured: { pass, score: pass ? 8 : 5, summary: pass ? 'Аккуратно, иерархия читается.' : 'Заголовок слабый, мало воздуха.', issues: pass ? [] : [{ file: 'banner-1080x1080', problem: 'заголовок теряется', fix: 'усилить вес и дать воздух' }] }, ...usage(4000) };
   }
@@ -242,7 +278,9 @@ h1{position:absolute;left:120px;bottom:180px;margin:0;font-size:84px;color:${i ?
   throw new Error('неизвестная роль');
 }
 
-const LIMITS = () => ({ week: { pct: Math.round((75 + spent / 40000) * 10) / 10, resetsAt: Date.now() + 2 * 86400000 }, session: { pct: 12, resetsAt: Date.now() + 3 * 3600000 }, at: Date.now() });
+// Тест «перерыва»: файл mock-rest в папке данных — 5-часовой лимит 91%, пока тест его не уберёт
+const restOn = () => fs.existsSync(path.join(process.env.AGENT_OFFICE_USERDATA || '/tmp/none', 'mock-rest'));
+const LIMITS = () => ({ week: { pct: Math.round((75 + spent / 40000) * 10) / 10, resetsAt: Date.now() + 2 * 86400000 }, session: { pct: restOn() ? 91 : 12, resetsAt: Date.now() + (restOn() ? 60000 : 3 * 3600000) }, at: Date.now() });
 async function check() { await sleep(300); return { ok: true, email: 'long.test.address09@example.com', plan: 'Claude Max', source: 'claude.ai', limits: LIMITS() }; }
 async function limits() { await sleep(100); return LIMITS(); }
 function openLogin() { return true; }

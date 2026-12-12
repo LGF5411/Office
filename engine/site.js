@@ -211,8 +211,9 @@ module.exports = (H) => {
           const start = [
             'Структура утверждена' + (s.uxNote ? `. Андрий добавил: «${s.uxNote}»` : '') + '.',
             `Теперь UI: финальный дизайн тех же страниц — ${list}. Палитру, шрифты, подачу и движение придумай сам — по брифу, плану и бренду.`,
-            'Кладбище клише сайтов (нельзя):\n' + P.SITE_CLICHES.map((c) => '• ' + c).join('\n'),
+            'Кладбище клише сайтов (нельзя):\n' + [...P.SITE_CLICHES, ...(this.S.cliches || []).slice(-12)].map((c) => '• ' + c).join('\n'),
             `Сдвиг для идеи — ${s.shift.kind.toLowerCase()}: «${s.shift.value}». Возьми его отправной точкой, но сайт должен оставаться понятным.`,
+            'Если в брифе есть референсы из библиотеки — открой их кадры (Read): это уровень и приёмы, не образец для копии.',
             'После каждой страницы — render_page; проверь и ПК, и телефон.'
           ].join('\n\n');
           let delta;
@@ -601,6 +602,7 @@ module.exports = (H) => {
     async deliverSite(t) {
       const s = t.site, shop = s.platform === 'shopify';
       t.stage = 6;
+      this.learnPalette(t);
       this.changed();
       const res = ensureDir(path.join(t.dir, 'result'));
       const name = slug(t.title, 32);

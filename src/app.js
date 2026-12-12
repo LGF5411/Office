@@ -25,6 +25,7 @@
     chip: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
     flag: 'M5 21V4h12l-2.5 4 2.5 4H5',
     eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    ban: 'M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0M5.6 5.6l12.8 12.8',
     eyeOff: 'M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17.6 17.6 0 0 1-2.9 3.7M6.6 6.6C3.8 8.3 2 12 2 12s4 7 10 7c1.9 0 3.6-.6 5.1-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2',
     lock: 'M5 11h14v10H5zM8 11V8a4 4 0 0 1 8 0v3',
     monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
@@ -82,6 +83,8 @@
     { name: 'Проверка', icon: 'eye' }, { name: 'Твоё «да»', icon: 'check' }
   ];
   const GSTAGES = [{ name: 'Источники', icon: 'link' }, { name: 'Разбор', icon: 'eye' }, { name: 'В библиотеке', icon: 'book' }];
+  const LSTAGES = [{ name: 'Сбор', icon: 'link' }, { name: 'Кадры', icon: 'photo' }, { name: 'Конспекты', icon: 'notebook' }, { name: 'Выводы', icon: 'bulb' }];
+  const LPSTAGES = [{ name: 'Карта', icon: 'compass' }, { name: 'Отбор', icon: 'list' }, { name: 'Пролистать', icon: 'layers' }, { name: 'Изучить', icon: 'search' }, { name: 'Выводы', icon: 'bulb' }];
   const RSTAGES = [{ name: 'Снимки', icon: 'photo' }, { name: 'Разбор', icon: 'eye' }, { name: 'Твой взгляд', icon: 'inbox' }];
   const KSTAGES = [{ name: 'Материалы', icon: 'photo' }, { name: 'Текст', icon: 'notebook' }, { name: 'Страница', icon: 'file' }];
   const ASTAGES = [{ name: 'Мастер', icon: 'layers' }, { name: 'Размеры', icon: 'resize' }, { name: 'Проверка', icon: 'eye' }, { name: 'Твоё «да»', icon: 'inbox' }, { name: 'Сдача', icon: 'box' }];
@@ -115,7 +118,7 @@
   const SHELVES = [
     { id: 'canon', name: 'Канон', icon: 'star', tone: 'lav' }, { id: 'guides', name: 'Гайды', icon: 'compass', tone: 'rose' },
     { id: 'lessons', name: 'Уроки', icon: 'bulb', tone: 'peach' }, { id: 'recipes', name: 'Рецепты', icon: 'list', tone: 'mint' },
-    { id: 'refs', name: 'Референсы', icon: 'photo', tone: 'sky' }, { id: 'concepts', name: 'Концепты', icon: 'sparkle', tone: 'gold' },
+    { id: 'refs', name: 'Референсы', icon: 'photo', tone: 'sky' }, { id: 'palettes', name: 'Палитры', icon: 'paint', tone: 'peach' }, { id: 'concepts', name: 'Концепты', icon: 'sparkle', tone: 'gold' },
     { id: 'archive', name: 'Архив', icon: 'box', tone: 'grey' },
     { id: 'notes', name: 'Конспекты', icon: 'notebook', tone: 'grey' }
   ];
@@ -192,6 +195,7 @@
     if (t.status === 'approval') return S.night.on ? 'решишь утром' : t.kind === 'review' ? 'ждёт твой взгляд' : t.site ? SITE_WAIT[t.site.phase] || 'ждёт твоё «да»' : 'ждёт твоё «да»';
     if (t.status === 'choose') return 'выбери идеи';
     if (t.status === 'waiting') return t.waitWhy === 'ask' ? 'PM ждёт ответов' : t.waitWhy === 'brake' ? 'тормоз расхода — реши' : t.waitWhy === 'stuck' ? 'не сошлось — реши' : t.error ? 'сбой — нужна помощь' : 'нужна подсказка';
+    if (t.status === 'done' && t.kind === 'guide' && t.learn) return t.lp ? 'отобрано, изучено, выводы в библиотеке' : t.gallery ? 'референсы и выводы в библиотеке' : 'палитры и выводы в библиотеке';
     if (t.status === 'done') return { guide: 'гайды в библиотеке', review: 'разбор в «Конспектах»', case: 'кейс готов' }[t.kind] || 'сдано';
     return 'остановлено';
   }
@@ -284,7 +288,7 @@
       ${atts ? `<div class="atts">${atts}</div>` : ''}
       ${U.linkOpen ? `<div class="linkrow"><input id="linkIn" type="url" placeholder="https://…" aria-label="Ссылка"><button class="btn pri" data-act="addlink">Добавить</button></div>` : ''}
       ${pick}
-      ${lib ? `<p class="hint">${ic('sparkle', 16)}Куратор снимет сайты, разберёт палитры, шрифты и сетки и положит гайды на полку</p>` : ''}
+      ${lib ? `<p class="hint">${ic('sparkle', 16)}Агенты учатся сами: сайт → гайд; каталог или галерея (uiuxshowcase.com, motionsites.ai) → куратор решает, что изучить, что пролистать, что пропустить; страница палитр (coolors.co) → «Палитры». Число в тексте — сколько сайтов изучить. В конце — «Чему научились» и уроки на твоё «да»</p>` : ''}
       ${rv ? `<p class="hint">${ic('eye', 16)}Ревьюер снимет сайт на ПК 1920 и телефоне, проверит дизайн и UX до мелочей и предложит уроки для агентов</p>` : ''}
       ${st ? `<p class="hint">${ic('globe', 16)}PM составит план и спросит, как собираем — страница на GitHub или Shopify-тема. Ты утверждаешь структуру и дизайн, кодер собирает, офис проверяет на 1920, 1440 и 390</p>` : ''}
       ${cr ? `<p class="hint">${ic('sparkle', 16)}Творец выпишет клише и запретит их себе, возьмёт случайные «сдвиги» и придумает 4 разные идеи. Рисовать будут только выбранные тобой</p>` : ''}
@@ -311,8 +315,8 @@
   function track(t) {
     const guide = t.kind === 'guide', crt = t.kind === 'creator', k = t.kind;
     const mk = k === 'site' && t.site && t.site.platform === 'none';
-    const st = k === 'site' ? (mk ? MSTAGES : SSTAGES) : guide ? GSTAGES : crt ? CSTAGES : k === 'review' ? RSTAGES : k === 'case' ? KSTAGES : k === 'adapt' ? ASTAGES : STAGES;
-    const cur = k === 'site' ? (t.status === 'done' ? st.length : mk ? (t.stage >= 5 ? 3 : Math.min(t.stage || 0, 2)) : Math.min(t.stage || 0, 5)) : guide ? (t.status === 'done' ? 3 : Math.min(t.stage, 1))
+    const st = k === 'site' ? (mk ? MSTAGES : SSTAGES) : guide && t.lp ? LPSTAGES : guide && t.gallery ? LSTAGES : guide ? GSTAGES : crt ? CSTAGES : k === 'review' ? RSTAGES : k === 'case' ? KSTAGES : k === 'adapt' ? ASTAGES : STAGES;
+    const cur = k === 'site' ? (t.status === 'done' ? st.length : mk ? (t.stage >= 5 ? 3 : Math.min(t.stage || 0, 2)) : Math.min(t.stage || 0, 5)) : guide && t.lp ? (t.status === 'done' ? 5 : Math.min(t.stage || 0, 4)) : guide && t.gallery ? (t.status === 'done' ? 4 : Math.min(t.stage || 0, 3)) : guide ? (t.status === 'done' ? 3 : Math.min(t.stage, 1))
       : k === 'review' ? (t.status === 'done' ? 3 : t.status === 'approval' ? 2 : Math.min(t.stage || 0, 1))
       : k === 'case' ? (t.status === 'done' ? 3 : Math.min(t.stage || 0, 2))
       : crt ? (t.status === 'done' ? 5 : t.status === 'choose' || t.phase === 'choose' ? 1 : t.phase !== 'build' ? 0 : t.status === 'approval' ? 4 : t.stage >= 2 ? 3 : 2)
@@ -338,6 +342,7 @@
     }
     if (t.status === 'done' && t.kind === 'case') return `${av('writer', '', '')}<span>Кейс готов — страница в папке case</span>${t.caseHtml ? `<button class="btn pri sm push" data-act="openpath" data-p="${esc(t.caseHtml)}">${ic('eye', 16)}Открыть кейс</button>` : ''}`;
     if (t.status === 'done' && t.kind === 'review') return `${av('reviewer', '', '')}<span>Разбор на полке «Конспекты»</span>${t.report ? `<button class="btn sm push" data-act="openpath" data-p="${esc(t.report)}">${ic('file', 16)}Отчёт</button>` : ''}`;
+    if (t.status === 'done' && t.kind === 'guide' && (t.gallery || t.learn)) return `${av('curator', '', '')}<span>${t.gallery ? `${t.gallery.done} ${plural(t.gallery.done, 'референс', 'референса', 'референсов')} на полке «Референсы»${t.lp && t.lp.skimN ? ` · пролистано ${t.lp.skimDone}` : ''}` : 'Палитры на полке «Палитры»'}</span><button class="btn sm push" data-act="libShelf" data-s="${t.gallery ? 'refs' : 'palettes'}">${ic('book', 16)}Открыть</button>`;
     if (t.status === 'done') return `${av(t.kind === 'guide' ? 'curator' : 'librarian', '', '')}<span>${t.kind === 'guide' ? 'Гайды на полке «Гайды»' : 'Сдано — файлы в папке result'}</span>${t.dir && t.kind !== 'guide' ? `<button class="btn sm push" data-act="openpath" data-p="${esc(t.dir + '/result')}">${ic('folder', 16)}Открыть</button>` : ''}`;
     return `${meAv()}<span>Остановлено</span><button class="btn sm push" data-act="resume" data-id="${t.id}">${ic('play', 16)}Продолжить</button>`;
   }
@@ -380,9 +385,11 @@
     const ctrl = t.status === 'working' || t.status === 'queued' || t.status === 'choose' ? `<button class="btn ghost sm" data-act="stop" data-id="${t.id}">${ic('stop', 14)}Стоп</button>` :
       t.status === 'stopped' ? `<button class="btn ghost sm" data-act="remove" data-id="${t.id}">${ic('trash', 14)}Убрать</button>` : '';
     return `<div class="h">${ic(KIND_IC[t.kind] || 'layers', 18)}<span>${esc(t.title)}</span>${ctrl}<button class="more" data-act="details">${U.details ? 'Скрыть' : 'Подробнее'}${ic(U.details ? 'down' : 'chevron', 14)}</button></div>
-      <div class="meta"><span>${ic(STI[t.status] || 'clock', 16)}<span id="tStatus">${esc(statusText(t))}</span></span>${t.kind === 'design' || t.kind === 'adapt' || t.phase === 'build' ? `<span>${ic('repeat', 16)}попытка ${t.attempt}</span>` : ''}${t.chief ? `<span>${ic('crown', 16)}главный ×${t.chief}</span>` : ''}<span>${ic('coin', 16)}<span id="tTok">${ktok(t.tokens)}</span></span>${t.spent != null || t.pct != null ? `<span title="${t.spent != null ? 'Сколько недельного лимита задача тратит сейчас' : 'Столько недельного лимита Claude ушло на задачу'}">${ic('gauge', 16)}${fmtPct(t.spent != null ? t.spent : t.pct)} недели</span>` : ''}</div>
+      <div class="meta"><span>${ic(t.rest ? 'clock' : STI[t.status] || 'clock', 16)}<span id="tStatus">${esc(statusText(t))}</span></span>${t.kind === 'design' || t.kind === 'adapt' || t.phase === 'build' ? `<span>${ic('repeat', 16)}попытка ${t.attempt}</span>` : ''}${t.chief ? `<span>${ic('crown', 16)}главный ×${t.chief}</span>` : ''}<span>${ic('coin', 16)}<span id="tTok">${ktok(t.tokens)}</span></span>${t.spent != null || t.pct != null ? `<span title="${t.spent != null ? 'Сколько недельного лимита задача тратит сейчас' : 'Столько недельного лимита Claude ушло на задачу'}">${ic('gauge', 16)}${fmtPct(t.spent != null ? t.spent : t.pct)} недели</span>` : ''}</div>
       ${track(t)}
       <div class="now" id="nowLine">${nowLine(t)}</div>
+      ${t.lp && t.lp.planned ? planBlock(t) : ''}
+      ${t.learn ? learnBlock(t) : ''}
       ${thumbs(t.renders.slice(0, 6), 'sm')}
       ${t.site && t.site.live && !['working', 'done'].includes(t.status) ? `<div class="acts">${liveBtn(t)}</div>` : ''}
       ${nextActs(t)}
@@ -405,6 +412,28 @@
     return (f.length ? `<div class="flags">${f.join('')}</div>` : '') + conf;
   }
   function repaintView() { U.sig.view = ''; onState(S); }
+  // Отчёт об обучении: что куратор понял, сколько уроков ждут «да», сколько шаблонов ушло в кладбище клише
+  // План обучения: что куратор решил изучить, пролистать и пропустить — и почему; ход, перерывы, свежий взгляд
+  const planBlock = (t) => {
+    const lp = t.lp, g = (k) => lp.sections.filter((s) => s.decision === k), cnt = (s) => (s.got != null ? s.got : s.take);
+    const row = (k, icon, label) => {
+      const l = g(k);
+      if (!l.length) return '';
+      const n = k === 'skip' ? l.length : l.reduce((a, s) => a + cnt(s), 0) + (k === 'deep' ? lp.promoted : 0);
+      const what = k === 'skip' ? `${n} ${plural(n, 'раздел', 'раздела', 'разделов')}` : `${n} ${plural(n, 'сайт', 'сайта', 'сайтов')}`;
+      const parts = l.map((s) => s.name + (k === 'skip' ? '' : ' ' + cnt(s)));
+      if (k === 'deep' && lp.promoted) parts.push('поднято при пролистывании ' + lp.promoted);
+      return `<div class="lprow">${ic(icon, 16)}<b>${label}</b><span class="lpl" title="${esc(parts.join(' · '))}"><span class="muted">${what} —</span> ${esc(parts.slice(0, 5).join(' · '))}${parts.length > 5 ? ' …' : ''}</span></div>`;
+    };
+    const sheets = Math.ceil(lp.skimN / 12);
+    const why = lp.sections.filter((s) => s.why);
+    return `<div class="lplan"><div class="lh">${ic('compass', 16)}<b>План обучения</b>${lp.est ? `<span class="muted" title="Оценка до начала: изучение, листы, выводы">${ic('coin', 14)}≈ ${ktok(lp.est.tok)}${lp.est.pct ? ' · ≈ ' + fmtPct(lp.est.pct) + ' недели' : ''}</span>` : ''}</div>
+      ${lp.goal ? `<p>${esc(lp.goal)}</p>` : ''}
+      ${row('deep', 'search', 'Изучить')}${row('skim', 'list', 'Пролистать')}${row('skip', 'ban', 'Пропустить')}
+      <div class="lf"><span>${ic('search', 14)}изучено ${lp.deepDone} из ${lp.deepN}</span>${sheets ? `<span>${ic('layers', 14)}листов ${lp.sheets} из ${sheets}</span>` : ''}${lp.rests ? `<span title="Пауза до сброса 5-часового лимита Claude">${ic('clock', 14)}перерывов: ${lp.rests}</span>` : ''}${lp.redo ? `<span title="Куратор начал повторяться — партию пересмотрела новая беседа">${ic('repeat', 14)}свежим взглядом: ${lp.redo}</span>` : ''}</div>
+      ${why.length ? `<details class="more"><summary>${ic('file', 14)}Почему так</summary><ul>${why.map((s) => `<li><b>${esc(s.name)}</b> — ${{ deep: 'изучить', skim: 'пролистать', skip: 'пропустить' }[s.decision]}: ${esc(s.why)}${s.focus ? ` <span class="muted">Смотреть: ${esc(s.focus)}</span>` : ''}</li>`).join('')}</ul></details>` : ''}</div>`;
+  };
+  const learnBlock = (t) => { const l = t.learn, waiting = S.decisions.filter((d) => d.kind === 'lesson' && d.taskId === t.id).length; return `<div class="learn"><div class="lh">${ic('bulb', 16)}<b>Чему научились</b></div><p>${esc(l.summary)}</p><div class="lf">${waiting ? `<button class="btn sm pri" data-act="go" data-v="decisions">${ic('check', 14)}${waiting} ${plural(waiting, 'урок ждёт', 'урока ждут', 'уроков ждут')} твоего «да»</button>` : `<span>${ic('check', 14)}уроков предложено: ${l.lessons}</span>`}${l.cliches ? `<span title="${t.gallery ? 'Агенты больше не повторяют эти приёмы' : 'Их офис не предлагает как есть — только как основу вариаций'}">${ic('ban', 14)}${t.gallery ? 'новых клише' : 'заезженных палитр'}: ${l.cliches}</span>` : ''}<button class="btn sm ghost" data-act="libShelf" data-s="notes">${ic('notebook', 14)}Конспект</button></div></div>`; };
   const liveBtn = (t) => `<button class="btn sm" data-act="openpath" data-p="${esc(t.site.live)}">${ic('play', 14)}${t.site.built ? (t.site.platform === 'shopify' ? 'Предпросмотр темы' : 'Открыть сайт') : 'Живой макет'} в браузере</button>`;
   function nextActs(t) {
     if (t.status !== 'done' || !['design', 'creator', 'adapt', 'site'].includes(t.kind) || !(t.renders || []).length) return '';
@@ -501,8 +530,8 @@
     const dt = S.tasks.find((x) => x.id === d.taskId);
     const dd = d.data || {};
     // Главный — только когда проверка не сошлась и его ещё не звали; цена — заранее
-    const kAct = k.acts.filter(([a]) => !(a === 'accept' && (d.kind === 'help' || d.kind === 'brake') && dt && !(dt.renders || []).length) && !(a === 'chief' && !dd.chief));
-    const actLabel = (a, label) => d.kind === 'result' && a === 'yes' ? ic('check', 16) + (dd.site ? (/тему/.test(d.title) ? 'Принять тему' : 'Принять сайт') : label) : d.kind === 'result' && a === 'no' ? ic('undo', 16) + label : a === 'chief' ? `${ic('star', 16)}${label}` : a === 'more' && dd.next ? `${label} · тормоз до ${String(dd.next).replace('.', ',')}%` : a === 'retry' && dd.stuck ? 'Ещё раунд' : label;
+    const kAct = k.acts.filter(([a]) => !(a === 'accept' && (d.kind === 'help' || d.kind === 'brake') && dt && !(dt.renders || []).length && !(d.kind === 'brake' && dd.learn && dd.canAccept)) && !(a === 'chief' && !dd.chief));
+    const actLabel = (a, label) => d.kind === 'result' && a === 'yes' ? ic('check', 16) + (dd.site ? (/тему/.test(d.title) ? 'Принять тему' : 'Принять сайт') : label) : d.kind === 'result' && a === 'no' ? ic('undo', 16) + label : a === 'chief' ? `${ic('star', 16)}${label}` : a === 'more' && dd.next ? `${label} · тормоз до ${String(dd.next).replace('.', ',')}%` : a === 'retry' && dd.stuck ? 'Ещё раунд' : a === 'accept' && dd.learn ? `${ic('bulb', 16)}Хватит — выводы из изученного` : label;
     const acts = ['concepts', 'review', 'ask', 'approve'].includes(d.kind) && full ? '' : full || d.kind === 'lesson' || d.kind === 'pc'
       ? kAct.map(([a, label, cls]) => `<button class="btn ${cls}" data-act="decide" data-id="${d.id}" data-a="${a}">${actLabel(a, label)}</button>`).join('') + (dd.chief && S.est ? estSpan(S.est.tok.chief, 'на главного', 'push') : '')
       : `<button class="btn pri" data-act="go" data-v="decisions">Открыть</button>`;
@@ -535,10 +564,20 @@
     if (!S.decisions.length) return `<section class="card"><div class="empty">${ic('check', 32)}<b>Всё решено</b><div>Новые запросы появятся здесь</div></div></section>`;
     return `<div class="decs">${S.decisions.map((d) => `<section class="card${['concepts', 'review', 'approve', 'ask'].includes(d.kind) || (d.data && d.data.site) ? ' wide' : ''}">${decItem(d, true)}</section>`).join('')}</div>`;
   }
+  function palettesView() {
+    const list = (S.palettes || []).slice().sort((a, b) => (b.ours - a.ours) || (a.off - b.off) || (b.used - a.used));
+    const flag = (p) => [p.ours ? `<span>${ic('check', 14)}наша — из принятой работы</span>` : '', p.cliche || p.classic ? `<span title="Хит, который ИИ уже видел тысячи раз: как есть офис её не предлагает">${ic('layers', 14)}заезженная — только основа вариаций</span>` : '', p.ai ? `<span class="fo">${ic('alert', 14)}близко к цветам ИИ</span>` : '', p.off ? `<span class="fo">${ic('eyeOff', 14)}выключена</span>` : ''].filter(Boolean).join('');
+    return list.length ? `<div class="pals">${list.map((p) => `<article class="pal${p.off ? ' off' : ''}"><div class="sw">${p.colors.map((c) => `<i style="background:${esc(c)}" title="${esc(c)}"></i>`).join('')}</div>
+        <div class="pn"><b title="${esc(p.name)}">${esc(p.name)}</b><span class="muted">${esc(p.source)}${p.likes ? ` · ${p.likes >= 1000 ? Math.round(p.likes / 100) / 10 + ' тыс.' : p.likes} лайков` : ''}</span></div>
+        <div class="hx">${p.colors.map((c) => `<code>${esc(c)}</code>`).join('')}</div>
+        ${flag(p) ? `<div class="flags">${flag(p)}</div>` : ''}
+        <div class="f"><span>${ic('repeat', 14)}брали ${p.used}</span><div class="lcact"><button class="icn" data-act="palToggle" data-id="${esc(p.id)}" aria-pressed="${p.off}" title="${p.off ? 'Включить' : 'Выключить — офис не будет её предлагать'}" aria-label="${p.off ? 'Включить палитру' : 'Выключить палитру'}">${ic(p.off ? 'eye' : 'eyeOff', 16)}</button><button class="icn${U.palDel === p.id ? ' armed' : ''}" data-act="palDelete" data-id="${esc(p.id)}" title="${U.palDel === p.id ? 'Нажми ещё раз — удалить' : 'Удалить'}" aria-label="Удалить палитру">${ic(U.palDel === p.id ? 'check' : 'trash', 16)}</button></div></div></article>`).join('')}</div>`
+      : `<section class="card"><div class="empty">${ic('paint', 28)}<b>Палитр пока нет</b><div>Дай ссылку на страницу палитр в режиме «В библиотеку» — куратор соберёт их и сам решит, что в них работает, а что заезжено. Принятые тобой работы тоже попадают сюда.</div><button class="btn pri" data-act="palRefresh">${ic('repeat', 16)}Собрать тренды coolors</button></div></section>`;
+  }
   function library() {
     const sh = SHELVES.find((s) => s.id === U.shelf) || SHELVES[0];
     const cards = S.library.filter((c) => c.shelf === sh.id);
-    const count = (id) => S.library.filter((c) => c.shelf === id).length;
+    const count = (id) => id === 'palettes' ? (S.palettes || []).length : S.library.filter((c) => c.shelf === id).length;
     const n = U.note;
     const form = n ? `<section class="card noteform"><div class="h">${ic('notebook', 18)}<span>Новая карточка</span></div>
         <div class="row2"><input class="inp" id="noteTitle" placeholder="Название" value="${esc(n.title)}"><select class="inp" id="noteShelf">${SHELVES.filter((s) => s.id !== 'archive').map((s) => `<option value="${s.id}"${s.id === n.shelf ? ' selected' : ''}>${s.name}</option>`).join('')}</select></div>
@@ -547,7 +586,7 @@
     return `<div><div class="libtop"><div class="shelves" role="group" aria-label="Полки">${SHELVES.map((s) => `<button class="shelf" data-act="shelf" data-s="${s.id}" aria-pressed="${s.id === sh.id}" style="${TONE[s.tone]}">${ic(s.icon, 16)}${s.name}<span class="c">${count(s.id)}</span></button>`).join('')}</div>
       <div class="libbtns"><button class="btn" data-act="noteOpen">${ic('plus', 16)}Карточка</button><button class="btn pri" data-act="addsrc">${ic('compass', 16)}Источники</button></div></div>
       ${form}
-      ${cards.length ? `<div class="cards">${cards.map((c) => `<article class="lc${c.off ? ' off' : ''}">${c.thumb ? `<img class="cover" src="${esc(c.thumb)}" alt="" loading="lazy">` : ''}<div class="top-row"><span class="ico" style="${TONE[sh.tone]}">${ic(sh.icon, 16)}</span><button class="tlink" data-act="openpath" data-p="${esc(c.file)}" title="Открыть карточку">${esc(c.title)}</button></div>
+      ${sh.id === 'palettes' ? palettesView() : cards.length ? `<div class="cards">${cards.map((c) => `<article class="lc${c.off ? ' off' : ''}">${c.thumb ? `<img class="cover" src="${esc(c.thumb)}" alt="" loading="lazy">` : ''}<div class="top-row"><span class="ico" style="${TONE[sh.tone]}">${ic(sh.icon, 16)}</span><button class="tlink" data-act="openpath" data-p="${esc(c.file)}" title="Открыть карточку">${esc(c.title)}</button></div>
         ${cardFlags(c)}
         ${c.palette.length ? `<div class="swatches">${c.palette.map((x) => `<i style="background:${esc(x)}" title="${esc(x)}"></i>`).join('')}</div>` : ''}
         ${c.fonts.length ? `<div class="d fl">${ic('notebook', 14)}${esc(c.fonts.join(', '))}</div>` : ''}
@@ -692,17 +731,19 @@
       }
     }
     const ds = JSON.stringify(S.decisions.map((d) => d.id + (d.morning ? 'm' : '')));
-    if (U.sig.dec !== ds) { U.sig.dec = ds; $('#decMini').innerHTML = decMini(); }
+    const dm = $('#decMini'), tm = $('#teamMini');
+    if (dm && U.sig.dec !== ds) { U.sig.dec = ds; dm.innerHTML = decMini(); }
     const ts = JSON.stringify([S.agents, S.stats, S.config.weeklyBudget, S.decisions.length, S.limits]);
-    if (U.sig.team !== ts) { U.sig.team = ts; $('#teamMini').innerHTML = teamMini(); }
+    if (tm && U.sig.team !== ts) { U.sig.team = ts; tm.innerHTML = teamMini(); }
   }
   function onState(s) {
-    const nightChanged = S && S.night.on !== s.night.on;
+    // Первое состояние может прийти раньше ответа get() — тогда экрана ещё нет, рисуем всё
+    const first = !S || !$('#view').firstElementChild, nightChanged = S && S.night.on !== s.night.on;
     S = s;
-    if (nightChanged) { renderAll(); return; }
+    if (first || nightChanged) { renderAll(); return; }
     top();
     if (U.view === 'office') { renderLive(); return; }
-    const sig = JSON.stringify(U.view === 'decisions' ? [S.decisions, S.est] : U.view === 'projects' ? [S.projects, S.tasks.map((t) => t.id + t.status + (t.project || '') + t.title)] : U.view === 'library' ? S.library : U.view === 'team' ? [S.agents, S.config.models, S.decisions.length] : [S.conn, S.config, S.update, S.access, S.log.slice(0, 8), S.stats.tokens, S.night, S.workspace, S.limits]);
+    const sig = JSON.stringify(U.view === 'decisions' ? [S.decisions, S.est] : U.view === 'projects' ? [S.projects, S.tasks.map((t) => t.id + t.status + (t.project || '') + t.title)] : U.view === 'library' ? [S.library, S.palettes, U.palDel, S.tasks.filter((t) => t.kind === 'guide').map((t) => t.status)] : U.view === 'team' ? [S.agents, S.config.models, S.decisions.length] : [S.conn, S.config, S.update, S.access, S.log.slice(0, 8), S.stats.tokens, S.night, S.workspace, S.limits]);
     if (U.sig.view === sig) { railLive(); return; }
     if (editing()) { U.dirty = true; railLive(); return; }
     U.sig.view = sig;
@@ -816,6 +857,10 @@
     remove: (el) => { act('remove', { id: el.dataset.id }); U.taskId = null; },
     shelf: (el) => { U.shelf = el.dataset.s; U.sig = {}; renderView(); },
     addsrc: () => { U.mode = 'guide'; nav('office'); const ta = $('#brief'); if (ta) ta.focus(); },
+    libShelf: (el) => { U.shelf = el.dataset.s; nav('library'); },
+    palToggle: (el) => act('palToggle', { id: el.dataset.id }),
+    palDelete: async (el) => { if (U.palDel !== el.dataset.id) { U.palDel = el.dataset.id; repaintView(); return; } U.palDel = null; await act('palDelete', { id: el.dataset.id }); },
+    palRefresh: async () => { const r = await act('palRefresh'); if (r.ok) { U.taskId = r.data; toast('paint', 'Куратор пошёл на coolors — соберёт палитры и сделает выводы', 'peach'); nav('office'); } },
     noteOpen: () => { U.note = { title: '', text: '', shelf: U.shelf === 'archive' ? 'notes' : U.shelf }; renderView(); const i = $('#noteTitle'); if (i) i.focus(); },
     noteCancel: () => { U.note = null; renderView(); },
     noteSave: async () => {
